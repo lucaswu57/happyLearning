@@ -1,0 +1,31 @@
+{
+  "name": "little-discovery-garden",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node tests/run-all.mjs --unit",
+    "test:unit": "node tests/run-all.mjs --unit",
+    "test:e2e": "node tests/run-all.mjs --e2e",
+    "test:all": "node tests/run-all.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "playwright-core": "^1.62.1",
+    "prettier": "^3.10.1",
+    "vite": "^7.1.11"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@remotion/player": "^4.0.547",
+    "lucide-static": "^1.82.0",
+    "pdfjs-dist": "^5.4.394",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.547"
+  }
+}

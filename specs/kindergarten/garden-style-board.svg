@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="486" viewBox="0 0 960 486" role="img" aria-labelledby="title desc">
+  <title id="title">软纸贴贴花园 · 幼儿园静态风格板</title>
+  <desc id="desc">奶白纸面上，绿色翻书屋顶和草莓色积木门洞立在弯曲小径两侧，下方为五枚色样。</desc>
+  <rect width="960" height="486" rx="22" fill="#FFF9EC"/>
+  <g fill="#243D38" font-family="YouYuan, Microsoft YaHei, sans-serif">
+    <text x="43" y="62" font-size="35" font-weight="bold">软纸贴贴花园</text>
+    <text x="917" y="56" font-size="16" text-anchor="end">小小发现园　/　幼儿园视觉样张　01</text>
+    <path d="M44 82H916" stroke="#243D38" opacity=".19"/>
+    <path d="M0 290Q145 221 320 273T636 258T960 246V393H0Z" fill="#DEEDD3"/>
+    <path d="M-22 375Q122 313 318 344T607 315T990 322" stroke="#FFF9EC" stroke-width="30" fill="none"/>
+    <g transform="translate(179 108) rotate(-3 99 94)" stroke="#243D38" stroke-linejoin="round" stroke-width="4">
+      <rect x="28" y="79" width="152" height="105" rx="21" fill="#FFD477"/>
+      <path d="M3 57Q43 18 96 30Q111 31 117 42Q153 12 201 23L220 72Q163 64 119 93Q72 67 16 95Z" fill="#97CA90"/>
+      <path d="M17 51Q64 27 104 47L116 76M125 71Q153 49 199 47" fill="none" stroke="#FFF9EC" stroke-width="5" stroke-linecap="round"/>
+      <path d="M79 184V143a26 26 0 0 1 52 0v41" fill="#FFF9EC"/>
+    </g>
+    <g transform="translate(581 134) rotate(3 93 68)" stroke="#243D38" stroke-linejoin="round" stroke-width="4">
+      <rect x="6" y="60" width="91" height="97" rx="15" fill="#FFD477"/>
+      <rect x="98" y="60" width="91" height="97" rx="15" fill="#97CA90"/>
+      <path d="M0 78V60Q0 51 12 51H26V23Q26 8 42 8H68Q84 8 84 23V37H111V18Q111 4 126 4H150Q166 4 166 20V45H183Q197 45 197 59V78Q197 88 185 88H11Q0 88 0 78Z" fill="#FA927F"/>
+      <path d="M61 157v-37a36 36 0 0 1 72 0v37" fill="#FFF9EC"/>
+    </g>
+    <text x="282" y="333" font-size="24" text-anchor="middle" font-weight="bold">故事屋</text>
+    <text x="679" y="333" font-size="24" text-anchor="middle" font-weight="bold">游戏屋</text>
+    <g transform="translate(438 196)">
+      <path d="M38 31Q8 31 9 5Q36 2 38 31Z" fill="#97CA90"/><path d="M38 31Q40 6 69 10Q66 31 38 31Z" fill="#97CA90"/>
+      <path d="M37 26Q67 39 64 61Q61 81 38 81Q15 80 12 62Q9 44 37 26Z" fill="#FFD477" stroke="#243D38" stroke-width="3"/>
+      <circle cx="28" cy="57" r="2.5"/><circle cx="47" cy="57" r="2.5"/><path d="M33 64q5 5 10 0" fill="none" stroke="#243D38" stroke-width="2.3" stroke-linecap="round"/>
+    </g>
+    <rect x="405" y="286" width="147" height="53" rx="24" fill="#FFD477" stroke="#243D38" stroke-width="2.5"/><text x="478" y="320" text-anchor="middle" font-size="23" font-weight="bold">试着玩 ›</text>
+    <g font-size="17"><circle cx="56" cy="439" r="15" fill="#FFF9EC" stroke="#243D38"/><text x="82" y="445">奶白底纸</text><circle cx="240" cy="439" r="15" fill="#97CA90"/><text x="266" y="445">叶绿书屋</text><circle cx="424" cy="439" r="15" fill="#FA927F"/><text x="450" y="445">草莓积木</text><circle cx="608" cy="439" r="15" fill="#FFD477"/><text x="634" y="445">种子路标</text><circle cx="792" cy="439" r="15"/><text x="818" y="445">墨绿字迹</text></g>
+  </g>
+</svg>

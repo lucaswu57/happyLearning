@@ -1,0 +1,1232 @@
+import "./styles.css";
+import { randomId, sha256Hex } from './crypto.js';
+import './study.css';
+import './music.css';
+import {musicShelf,musicSources,dancePage,bindDance,songById} from './nursery.js';
+import {readPage,pauseReading,stopReading} from './narrator.js';
+import {voiceEditor} from './voice-editor.js';
+import {voiceFile} from './voice-store.js';
+import {
+  stages,
+  stageBooks,
+  key,
+  builtIn,
+  esc,
+  makeProfile,
+  activities,
+  balance,
+  createSession,
+  observe,
+  settle,
+  dateKey,
+  templates,
+  modes,
+  symbols,
+  tips,
+  helpLabel,
+} from "./model.js";
+import {
+  header,
+  entry,
+  profileForm,
+  nav,
+  home,
+  title,
+  btn,
+  tile,
+  icon,
+  cap,
+} from "./ui.js";
+import {
+  hub,
+  pocketPage,
+  parents,
+  shelf,
+  unitPage,
+  compose,
+  settings,
+  report,
+} from "./parent.js";
+import { play, valid, prompt, question } from "./play.js";
+import { picturebooks } from "./picturebooks.js";
+import {animals,animalNotes} from './story-animals.js';
+import {storyCover} from './story-stage.js';
+import {shot} from './story-shots.js';
+import {footprints, stickerGarden, stickers, spots} from './journal.js';
+import {pagePreview} from './parent.js';
+import {nextAction,incomplete,chooseAcrossUnits} from './guidance.js';
+import { ring, stopChime, canSubmit } from "./workshop.js";
+import { homeNotes, hasWrittenQuestion } from "./model.js";
+import {familyPage,siblings,switchChild,forgetChild,assertCurrent} from './family.js';
+import {schoolHome,schoolLesson,schoolState,curriculum,beginLesson,markLesson,schoolTabs,stageSubjects,startChallenge,pickChallenge,submitChallenge,nextChallenge,challengePage,schoolReport} from './school.js';
+import {diagram} from './lessons.js';
+
+const root = document.querySelector("#app");
+let p = JSON.parse(localStorage.getItem(key) || "null");
+let page = p ? "home" : "entry",
+  stage,
+  adult = false,
+  active = null,
+  paused = false,
+  result,
+  message = "",
+  week = 0;
+let bookId = builtIn.id,
+  unitId,
+  draft = null,
+  busy = false,
+  sourceURL = "",
+  removeId,
+  filter = "",
+  statusFilter = "",
+  unitFilter = "";
+let lastTick = Date.now(),
+  lastInput = lastTick;
+const books = () => [...(p.stage==='garden'?[builtIn]:[]), ...stageBooks(p)];
+const book = () => books().find((x) => x.id === bookId);
+const unit = () => book()?.units.find((x) => x.id === unitId);
+const tasks = () => activities(p);
+const session = () => p?.sessions[active];
+let offer=null, moving=null, journalDay='', shelfFilter='all';
+let pageEdits=null;
+let songId='star',voiceBook='crow-water',voicePage=0,sampleURL='';
+const voiceKey=()=>voiceBook+'/'+(voicePage+1);
+function tell(s,restart=false){window.speechSynthesis?.cancel();return readPage(p,s,{restart,status:t=>{const label=root.querySelector('#voiceStatus');if(label)label.textContent=t;}});}
+let schoolTab='lessons', lessonId=null, subjectFilter='', causeFilter='';
+function adoptChild(next){
+  p=next;active=result=draft=pageEdits=null; adult=paused=false;
+  bookId=builtIn.id;unitId=null;week=0;filter=statusFilter=unitFilter='';
+  schoolTab='lessons';lessonId=null;subjectFilter=causeFilter='';shelfFilter='all';
+  go(p?'home':'entry');
+}
+function lastBookmark(){
+  const last=p.sessions[p.last];
+  if(!last) return '';
+  if(last.kind==='picture') return `${picturebooks.find(b=>b.id===last.storyId)?.title || '绘本'} · 第 ${last.step+1} 页`;
+  if(last.kind==='quiz') return `章节练习 · 第 ${last.step+1} / ${last.tasks.length} 题`;
+  return last.task?.title || last.task?.chapter;
+}
+function save() {
+  if (!p) return;
+  assertCurrent(p);
+  try {
+    localStorage.setItem(key, JSON.stringify(p));
+  } catch (error) {
+    p = JSON.parse(localStorage.getItem(key) || "null");
+    if (!p) page = "profile";
+    else if (["play","picture"].includes(page) && !session()) {
+      active = p.last;
+      page = "home";
+    }
+    throw error;
+  }
+}
+function showError(err) {
+  message =
+    err?.name === "QuotaExceededError"
+      ? "本机存储空间不足，请释放空间后重试。"
+      : String(err.message || err);
+  draw();
+}
+function tick(includeLastVisible = false) {
+  const now = Date.now(),
+    s = session();
+  if (
+    p &&
+    ["play","picture"].includes(page) &&
+    s &&
+    !paused &&
+    (includeLastVisible || !document.hidden) &&
+    s.kind !== "demo"
+  ) {
+    const end = Math.min(now, lastInput + 60000);
+    let start = lastTick;
+    if (end - start > 0 && end - start <= 61000) {
+      while (start < end) {
+        const stop = Math.min(end, start + 1000),
+          key = dateKey(start, p.zone),
+          bucket = (p.time[key] ??= {});
+        bucket[s.kind] = (bucket[s.kind] || 0) + (stop - start);
+        start = stop;
+      }
+    }
+    if (now - lastInput >= 60000) {
+      paused = true;
+      stopVoice();
+      draw();
+    }
+  }
+  lastTick = now;
+}
+function stopVoice() {
+  stopReading();
+  window.speechSynthesis?.cancel();
+}
+function speak(text) {
+  stopVoice();
+  if (p?.settings.sound && "speechSynthesis" in window) {
+    const voice = new SpeechSynthesisUtterance(text);
+    voice.lang = "zh-CN";
+    voice.rate = 0.85;
+    if(speechSynthesis.paused) speechSynthesis.resume();
+    speechSynthesis.speak(voice);
+  }
+}
+function go(dest) {
+  root.querySelector('.dance-media')?.pause();
+  if(sampleURL){URL.revokeObjectURL(sampleURL);sampleURL='';}
+  tick();
+  if(dest!=='stickers') offer=moving=null;
+  if(dest!=='footprints') journalDay='';
+  if(!['source','unit'].includes(dest)) pageEdits=null;
+  stopChime();
+  if (page === "picture" && dest !== "picture")
+    import("./picture-player.jsx").then((player) => player.pausePictureAnimation());
+  if (dest !== "picture") stopVoice();
+  if (!parents.includes(dest)) adult = false;
+  if (
+    p &&
+    p.stage !== "garden" &&
+    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract"].includes(dest)
+  )
+    dest = "home";
+  if (parents.includes(dest) && !adult) dest = "gate";
+  if (sourceURL && dest !== "source") {
+    URL.revokeObjectURL(sourceURL);
+    sourceURL = "";
+  }
+  message = "";
+  page = dest;
+  draw();
+  window.scrollTo(0, 0);
+}
+function start(kind, id, extras = {}) {
+  const k = `${kind}/${id}`;
+  const exists = p.sessions[k];
+  if (extras.task?.type === "chime" && (!p.settings.sound || !window.AudioContext)) {
+    message = "现在不能播放铃声，请选另一个游戏。这次不计成绩。";
+    draw(); return;
+  }
+  if (!exists)
+    p.sessions[k] = Object.assign(
+      createSession(kind, id, extras.level || p.settings.level),
+      extras,
+    );
+  active = k;
+  if (extras.task?.type === "chime") p.sessions[k].rings ??= extras.task.rings ?? (1 + Math.floor(Math.random()*3));
+  if (kind !== "demo") p.last = k;
+  paused = kind !== "picture" && !!exists;
+  lastTick = lastInput = Date.now();
+  save();
+  go(kind === "picture" ? "picture" : "play");
+  if (!paused && kind !== "picture") speak(prompt(session(), session().tasks || []));
+}
+function finish(s, h, amount) {
+  tick();
+  const earned = settle(p, s, h, amount, s.task || s.tasks?.[0]);
+  if (s.kind === "picture")
+    p.reading[s.storyId] = picturebooks.find(
+      (b) => b.id === s.storyId,
+    ).pages.length;
+  const revisit =
+    s.tasks
+      ?.filter((_, i) => s.answers[i] && !s.answers[i].ok)
+      .map((t) => t.goal) || [];
+  if (s.kind === "quiz" && p.assigned?.id === s.id) p.assigned = null;
+  result = {
+    noteId:s.kind==='picture'?'picture/'+s.storyId:'activity/'+(s.task?.type||s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type||s.tasks?.[0]?.type||s.visual),
+    note: s.kind === "picture" ? picturebooks.find(b=>b.id===s.storyId)?.prompt : homeNotes[s.task?.type || s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type || s.tasks?.[0]?.type || s.visual],
+    title: h,
+    earned,
+    review: s.review,
+    detail:
+      s.kind === "quiz"
+        ? `完成 ${s.answers.length} 题，其中 ${s.answers.filter((a) => a.ok).length} 题答对。${revisit.length ? "可以再玩一回：" + [...new Set(revisit)].join("、") + "。" : ""}`
+        : helpLabel(s.help),
+    task:
+      s.kind === "story"
+        ? tasks().find((t) => t.book === s.task.book && t.unit === s.task.unit)
+        : null,
+  };
+  save();
+  active = null;
+  go("done");
+}
+function pictureArt(book) {
+  return `<div class="picture-art ${book.theme}" aria-hidden="true">${storyCover(book)}</div>`;
+}
+function pageAnimals(id,n){
+  return id==='crow-water'?['crow']:[...new Set(shot(id,n).map(a=>a.kind).filter(k=>animalNotes[k]))];
+}
+function fieldNotes(b,n){
+  const cast=pageAnimals(b.id,n);
+  if(!cast.length)return '';
+  return `<section class="field-notes" aria-label="认识故事伙伴"><h2>认识故事伙伴</h2><div class="puppet-choices">${cast.map(k=>`<button data-act="meet:${k}" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 160 130" stroke-linejoin="round" stroke-linecap="round">${animals[k]}</svg>${animalNotes[k][0]}</button>`).join('')}</div><p class="animal-clue" role="status"></p></section>`;
+}
+function pictureLibrary() {
+  p.reading ||= {};
+  const progress = b => p.sessions[`picture/storybook:${b.id}`];
+  const finished = b => !!p.ledger[`picture/storybook:${b.id}`] || p.reading[b.id]>=b.pages.length;
+  const filters = [['all','全部','book-open'], ['reading','接着读','bookmark'], ['done','已读完','check'], ['loved','想再读','heart']];
+  const list=picturebooks.filter(b=>shelfFilter==='all'||(shelfFilter==='reading'?progress(b):shelfFilter==='loved'?(p.favorites||[]).includes(b.id):finished(b)));
+  return title('故事屋 / 绘本书架','挑一本故事，慢慢读',`${picturebooks.length} 篇经典故事新编 · 已读完 ${picturebooks.filter(finished).length} 篇`) +
+    `<div class="actions shelf-filters">${filters.map(([k,v,i])=>btn('shelffilter:'+k,v,i,k===shelfFilter?'chosen':'',`aria-pressed="${k===shelfFilter}"`)).join('')}</div><div class="picture-grid">${list.map((b,i)=>`<button class="picture-card ${b.theme}" data-act="picture:${b.id}" style="--card-index:${i}">${pictureArt(b)}<span class="picture-info"><small>${esc(b.origin)}</small><b>${esc(b.title)}</b><span>${progress(b)?`读到第 ${progress(b).step+1} 页`:finished(b)?'再读一次':'开始阅读'}${icon('arrow-right')}</span></span></button>`).join('')}</div>${!list.length?`<p class="empty-shelf">${shelfFilter==='reading'?'目前没有读到一半的故事。':shelfFilter==='loved'?'还没有收藏。读绘本时点「想再读」就能收进来。':'还没有读完的故事。'}${btn('shelffilter:all','挑一本','book-open')}</p>`:''}`;
+}
+function picturePage(s) {
+  const b = picturebooks.find((item) => item.id === s.storyId);
+  if (!b)
+    return (
+      title("绘本书架", "这本绘本暂时找不到了。") +
+      btn("stories", "回到书架", "arrow-left")
+    );
+  const pageNo = Math.min(s.step + 1, b.pages.length);
+  return `<div class="reading-top">${btn("stories", "绘本书架", "arrow-left", "quiet")}<span>${icon("book-open")} ${esc(b.title)}</span><button class="voice-button" data-act="voice" aria-label="${s.voicePaused ? "继续朗读" : "暂停朗读"}">${icon(s.voicePaused ? "play" : "pause")}${s.voicePaused ? "继续朗读" : "暂停朗读"}</button></div><div class="reading-progress" aria-label="第 ${pageNo} 页，共 ${b.pages.length} 页"><span style="width:${(pageNo / b.pages.length) * 100}%"></span></div><div class="read-spread"><div class="read-illustration"><div class="picture-player" data-story="${esc(b.id)}" data-page="${s.step}"></div></div><article class="read-text"><span class="page-count">第 ${pageNo} 页　·　共 ${b.pages.length} 页</span><div class="page-copy" data-page="${pageNo}">${esc(b.pages[s.step])}</div><div class="read-tools">${btn("love",p.favorites?.includes(b.id)?"已收藏":"想再读","heart",p.favorites?.includes(b.id)?"chosen":"",`aria-pressed="${!!p.favorites?.includes(b.id)}"`)}${btn("speakpage", "听我读", "volume-2")}${btn("storyprev", "上一页", "arrow-left", "quiet", s.step === 0 ? "disabled" : "")}</div><small id="voiceStatus">${p.settings.sound?(p.voices?.includes(b.id+"/"+pageNo)?"家人朗读":"故事旁白"):"已静音"}</small><div class="reading-bottom">${pageNo < b.pages.length ? btn("storynext", "翻到下一页", "arrow-right", "primary") : btn("storyfinish", "读完啦", "flower", "primary")}</div></article></div>${fieldNotes(b,s.step)}<p class="story-thought">${s.step === b.pages.length - 1 ? icon("heart") + esc(b.prompt) : ""}</p>`;
+}
+function cards(stories) {
+  if (stories)
+    return (
+      pictureLibrary() +
+      `<section class="reader-activities">${title("TEXTBOOK STORIES / 教材故事", "读一读我的教材", "家长确认后的教材内容也可以在这里阅读。")}${bookCards(true)}</section>`
+    );
+  return (
+    title(
+      stories ? "花园地图 / 故事屋" : "花园地图 / 游戏屋",
+      stories ? "故事屋" : "游戏屋",
+      stories ? "挑一页想听的故事。" : "选一种玩法，来动动小手。",
+    ) +
+    books()
+      .map(
+        (b) =>
+          `<section class="sheet"><h2>${esc(b.title)}</h2><small>${b.sample ? "内置绘本" : "我的教材"}</small><div class="menu-grid">${
+            b.units
+              .filter((u) => u.ready)
+              .flatMap((u) =>
+                stories
+                  ? [
+                      tile(
+                        `read:${b.id}:${u.id}`,
+                        "book-open",
+                        esc(u.title),
+                        `第 ${u.page} 页 · 听故事`,
+                      ),
+                    ]
+                  : tasks()
+                      .filter((t) => t.book === b.id && t.unit === u.id)
+                      .map((t) =>
+                        tile(
+                          "start:" + t.id,
+                          symbols[t.type],
+                          t.title,
+                          `${modes[t.type]} · 第 ${t.page} 页`,
+                          t.type === "find"
+                            ? "red"
+                            : t.type === "order"
+                              ? "yellow"
+                              : "green",
+                        ),
+                      ),
+              )
+              .join("") || "<p>还没有适配活动，家长可去书架核对教材页。</p>"
+          }</div></section>`,
+      )
+      .join("")
+  );
+}
+function bookCards(stories) {
+  return books()
+    .map(
+      (b) =>
+        `<section class="sheet"><h2>${esc(b.title)}</h2><div class="menu-grid">${b.units
+          .filter((u) => u.ready)
+          .map((u) =>
+            tile(
+              `read:${b.id}:${u.id}`,
+              "book-open",
+              esc(u.title),
+              `第 ${u.page} 页 · 听故事`,
+            ),
+          )
+          .join("")}</div></section>`,
+    )
+    .join("");
+}
+function reviews(parent = false) {
+  const all = Object.values(p.mistakes);
+  const list = all.filter(
+    (m) =>
+      !parent ||
+      ((!filter || m.task.book === filter) &&
+        (!unitFilter || m.task.chapter === unitFilter) &&
+        (!statusFilter || m.status === statusFilter)),
+  );
+  return (
+    title(parent ? "成长手册" : "花园地图", parent ? "错题本" : "再玩一回") +
+    (parent
+      ? `<div class="row"><label>教材<select id="filter"><option value="">所有教材</option>${[...new Map(all.map((m) => [m.task.book, m.task.source]))].map(([id, v]) => `<option value="${esc(id)}" ${filter === id ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label><label>章节<select id="unitFilter"><option value="">所有章节</option>${[...new Set(all.filter((m) => !filter || m.task.book === filter).map((m) => m.task.chapter))].map((v) => `<option ${v === unitFilter ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label><label>状态<select id="statusFilter"><option value="">所有状态</option>${["待回顾", "已订正", "已巩固"].map((v) => `<option ${v === statusFilter ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>`
+      : "") +
+    `<div class="sheet">${
+      list
+        .map((m) => {
+          const available = tasks().some(
+            (t) => t.id === m.task.baseId || t.id === m.task.id,
+          );
+          return `<article class="review"><h3>${esc(m.task.title)} · ${esc(m.status)}</h3><p>${esc(m.task.source)} · ${esc(m.task.chapter)} · 第 ${m.task.page} 页 ${available ? "" : "（原页已移除）"}</p>${parent ? m.history.map((h) => `<small>${h.day} · ${esc(h.answer)} · ${h.passed ? "已达成" : "待观察"} · ${esc(h.help.join("、") || "独立尝试")}</small>`).join("") : ""}${available ? `<div class="actions">${btn(`read:${m.task.book}:${m.task.unit}`, "先看讲解", "book-open")}${btn(`retry:${m.task.id}`, "再试原题", "rotate-ccw")}${m.task.type === "match" ? btn(`alt:${m.task.id}`, "换个场景", "sprout") : ""}${parent ? btn(`unit:${m.task.book}:${m.task.unit}`, "查看来源", "book-open") : ""}</div>` : ""}</article>`;
+        })
+        .join("") || "这里还没有待回顾的任务。"
+    }</div>`
+  );
+}
+function content() {
+  switch (page) {
+    case 'music':return musicShelf(p);
+    case 'musicsources':return musicSources();
+    case 'dance':return dancePage(songById(songId),p);
+    case 'voices':return voiceEditor(p,voiceBook,voicePage);
+    case "home":
+      return p.stage === "garden"
+        ? home(p, tasks().find((t) => t.book !== builtIn.id)?.id,lastBookmark())
+        : schoolHome(p,schoolTab,{subject:subjectFilter,cause:causeFilter});
+    case "lesson":return schoolLesson(p,curriculum(p).find(l=>l.id===lessonId));
+    case "challenge":return challengePage(p);
+    case "family":return familyPage(p);
+    case 'extract':{
+      const b=book(),u=unit(),linked=curriculum(p).find(l=>l.id===u?.related);
+      if(!u?.ready)return btn('schooltab:books','返回我的课本','arrow-left');
+      return btn('schooltab:books','我的课本','arrow-left','link')+title(`${esc(b.title)} · 第 ${u.page} 页`,esc(u.title))+`<article class="source-extract">${esc(u.text)}</article>${linked?btn('lesson:'+linked.id,'拓展微课：'+esc(linked.title),'notebook'):''}`;
+    }
+    case "pocket":return pocketPage(p);
+    case "games":
+    case "stories":
+      return cards(page === "stories");
+    case "play":
+      return play(session(), paused);
+    case "picture":
+      return paused ? play(session(), true) : picturePage(session());
+    case "done":
+      return (
+        title("活动完成", esc(result.title), esc(result.detail)) +
+        `<div class="sheet reward">${icon("flower")}<h2>${result.demo ? "得到第一张纪念贴" : result.review ? "回顾记录已保存" : result.earned ? `收获 ${result.earned} 颗种子` : "这项活动已领过种子"}</h2><div class="actions">${btn("home", "回花园", "house", "primary")}${btn("stickers", "去贴贴纸", "flower")}${result.detail?.includes("再玩一回") ? btn("reviews", "再玩一回", "rotate-ccw") : ""}${result.task ? btn("start:" + result.task.id, "去玩配套游戏", "gamepad-2") : ""}</div></div>${result.note ? `<aside class="home-note">${icon("house")}<div><h3>带回家玩</h3><p>${esc(result.note)}</p>${p.pocket?.some(n=>n.id===result.noteId)?cap("bookmark","已收进亲子纸条"):btn("keepnote","收进口袋","bookmark")}</div></aside>` : ""}`
+      );
+    case "practice":
+      return (
+        title("花园地图", "试一试") +
+        `<div class="sheet">${p.assigned ? `<h2>我的章节练习</h2><p>${esc(p.assigned.tasks[0].source)} · ${p.assigned.tasks.length} 题</p>${btn("quiz", "开始练习", "pencil", "primary")}` : "今天没有布置练习，去游戏屋自由选一局吧。"}</div>`
+      );
+    case "reviews":
+    case "mistakes":
+      return reviews(page === "mistakes");
+    case "stickers": return stickerGarden(p,offer,moving);
+    case "footprints": return footprints(p,journalDay);
+    case "gate":
+      return (
+        title("家庭管理", "请家长来开门") +
+        `<form class="sheet" id="gate"><label>输入建档时设置的 4 位 PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label><button class="btn primary">进入家长空间</button></form>`
+      );
+    case "parent":
+      return hub(p);
+    case "shelf":
+      return shelf(p, busy);
+    case "unit":
+      return unitPage(book(),pageEdits?.id===unitId && pageEdits?.book===bookId ? {...unit(),text:pageEdits.text,title:pageEdits.title,related:pageEdits.related}:unit());
+    case "source":
+      return (
+        title("教材原页", esc(book().title)) + btn(`unit:${bookId}:${unitId}`,'回去继续核对','arrow-left')+
+        `<object class="pdf" data="${esc(sourceURL)}#page=${Number(unit()?.page || 1)}" type="application/pdf"><a href="${esc(sourceURL)}" target="_blank" rel="noopener">打开原文件</a></object>`
+      );
+    case "compose":
+      return compose(p, bookId, draft);
+    case "settings":
+      return settings(p);
+    case "report":
+      return p.stage === "garden" ? report(p, week) : schoolReport(p, week);
+    case "remove":
+      return (
+        title(
+          "家庭管理",
+          removeId === "profile" ? "删除整份档案？" : "移除这本教材？",
+          removeId === "profile"
+            ? "教材、进度、积分和贴纸将一并删除，无法恢复。"
+            : "关联活动与待办会移除。历史作答保留，并标注原页已移除。",
+        ) +
+        `<form id="confirmRemove" class="sheet"><label>再次输入家长 PIN<input type="password" name="pin" required maxlength="4" inputmode="numeric"></label><div class="actions">${btn("parent", "取消", "arrow-left")}<button class="btn danger">确认删除</button></div></form>`
+      );
+    default:
+      return "";
+  }
+}
+function draw() {
+  if(sampleURL){URL.revokeObjectURL(sampleURL);sampleURL='';}
+  document.body.dataset.motion = p?.settings.motion === false ? "off" : "on";
+  const isParent = parents.includes(page);
+  root.innerHTML =
+    header(p, page === "picture" ? "play" : page) +
+    (page === "entry"
+      ? entry()
+      : page === "profile"
+        ? profileForm(stage)
+        : `<main class="wrap ${["play", "gate", "settings", "unit", "remove"].includes(page) ? "narrow" : ""}">${isParent ? `<div class="actions">${btn("home", "返回儿童模式", "arrow-left", "link")}${page === "parent" ? "" : btn("parent", "家长空间", "lock-keyhole", "link")}</div>` : p.stage === "garden" && !["play", "picture", "gate", "done"].includes(page) ? nav(page) : page === "gate" ? btn("home", "返回首页", "arrow-left", "link") : ""}${content()}</main>`) +
+    `<footer>${icon("sprout")} 小小发现园</footer>`;
+  if(page==='dance')bindDance(root,songById(songId),p);
+  if(page==='voices'){
+    const sample=root.querySelector('#voiceSample');sample.playbackRate=p.settings.storyPace==='slow'?.88:1;
+    if(p.voices?.includes(voiceKey()))voiceFile('get',p.id+'/'+voiceKey()).then(blob=>{if(blob&&sample.isConnected){sampleURL=URL.createObjectURL(blob);sample.src=sampleURL;}}).catch(showError);
+  }
+  if (page === "picture" && session()?.storyId) {
+    const player = root.querySelector(".picture-player");
+    if (!player) import("./picture-player.jsx").then(({pausePictureAnimation})=>pausePictureAnimation());
+    else
+      import("./picture-player.jsx").then(({ showPictureAnimation }) => {
+        if (page !== "picture" || !player.isConnected || !session()) return;
+        showPictureAnimation(
+          root.querySelector(".picture-player"),
+          session().storyId,
+          session().step,
+          p.settings.motion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && !session().voicePaused,
+        );
+      });
+  }
+  if (message) {
+    const el = document.createElement("div");
+    el.className = "notice";
+    el.setAttribute("role", "status");
+    el.textContent = message;
+    root.querySelector("main")?.prepend(el);
+  }
+}
+async function act(action) {
+  const [cmd, ...args] = action.split(":"),
+    id = args.join(":"),
+    s = session();
+  if(['danceplay','danceagain'].includes(cmd))return;
+  if(cmd==='music'&&p.stage==='garden'){go('music');return;}
+  if(cmd==='song'&&p.stage==='garden'&&songById(id)){songId=id;go('dance');return;}
+  if(cmd==='forgetvoice'&&adult&&page==='voices'){const k=voiceKey();await voiceFile('delete',p.id+'/'+k);p.voices=(p.voices||[]).filter(x=>x!==k);save();draw();return;}
+  if(cmd==='shelffilter' && ['all','reading','done','loved'].includes(id)){ shelfFilter=id;draw();return; }
+  if(cmd==='love' && s?.kind==='picture'){
+    const fav=p.favorites??=[];
+    p.favorites=fav.includes(s.storyId)?fav.filter(k=>k!==s.storyId):[...fav,s.storyId];
+    save();draw();root.querySelector('[data-act="love"]')?.focus();return;
+  }
+  if(cmd==='keepnote'&&page==='done'&&result?.note){
+    const notes=p.pocket??=[];
+    if(!notes.some(n=>n.id===result.noteId))notes.push({id:result.noteId,title:result.title,note:result.note,day:dateKey(Date.now(),p.zone)});
+    save();draw();return;
+  }
+  if(cmd==='child' && adult && page==='family'){
+    const next=siblings(p).find(c=>c.id===id);
+    if(next){switchChild(p,next);adoptChild(next);}return;
+  }
+  if(p && p.stage!=='garden'){
+    if(cmd==='schooltab' && schoolTabs.includes(id)){schoolTab=id;go('home');return;}
+    if(cmd==='schoolsubject'){subjectFilter=stageSubjects(p).includes(id)?id:'';draw();root.querySelector(`[data-act="schoolsubject:${CSS.escape(id)}"]`)?.focus();return;}
+    if(cmd==='schoolcause'){causeFilter=id==='all'?'':id;draw();root.querySelector(`[data-act="schoolcause:${CSS.escape(id)}"]`)?.focus();return;}
+    if(cmd==='challengestart'){startChallenge(p,id==='all'?'':id);save();go('challenge');return;}
+    if(cmd==='challengeresume'&&schoolState(p).challenge){go('challenge');return;}
+    if(page==='challenge' && ['challengepick','challengesubmit','challengenext'].includes(cmd)){
+      if(cmd==='challengepick')pickChallenge(p,Number(id));else if(cmd==='challengesubmit')submitChallenge(p);else nextChallenge(p);
+      save();draw();
+      root.querySelector(cmd==='challengepick'?`[data-act="challengepick:${Number(id)}"]`:cmd==='challengesubmit'?'.study-feedback':'h1')?.focus();
+      if(cmd==='challengenext')window.scrollTo(0,0);
+      return;
+    }
+    if(cmd==='extract'){
+      [bookId,unitId]=args;if(unit()?.ready)go('extract');return;
+    }
+    if(cmd==='lesson'||cmd==='reviewlesson'){
+      const l=curriculum(p).find(l=>l.id===id);if(!l)return;
+      lessonId=id;beginLesson(p,l,cmd==='reviewlesson');save();go('lesson');return;
+    }
+    if(page==='lesson' && ['schoolpick','schoolsubmit'].includes(cmd)){
+      const l=curriculum(p).find(l=>l.id===lessonId),w=schoolState(p).work[lessonId];
+      if(w.answer!=null)return;
+      if(cmd==='schoolpick')w.selection=Number(id);else markLesson(p,l);
+      save();draw();root.querySelector(cmd==='schoolpick'?`[data-act="schoolpick:${Number(id)}"]`:'.study-feedback')?.focus();return;
+    }
+  }
+  if(cmd==='stamp' && page==='footprints'){journalDay=id;draw();root.querySelector(`[data-act="stamp:${CSS.escape(id)}"]`)?.focus();return;}
+  if(page==='play' && s?.kind==='game' && !paused){
+    const fields=['selection','slots','held','turns','tree','bridge','tool','role','prediction'];
+    if(cmd==='backone' && s.back?.length){
+      const previous=s.back.pop();
+      fields.forEach(k=>{if(k in previous)s[k]=previous[k];else delete s[k];});
+      s.message='撤回了上一步。'; save();draw();return;
+    }
+    if(['turn','role','place','predict','choose','cup'].includes(cmd)){
+      s.back??=[]; s.back.push(structuredClone(Object.fromEntries(fields.filter(k=>k in s).map(k=>[k,s[k]]))));
+      if(s.back.length>12)s.back.shift();
+    }
+    if(['check','chime','observewater','undo'].includes(cmd))s.back=[];
+  }
+  if (cmd === "stage") {
+    stage = id;
+    go("profile");
+    return;
+  }
+  if (cmd === "entry") {
+    go("entry");
+    return;
+  }
+  if (cmd === "go") {
+    go(id);
+    return;
+  }
+  if (cmd === "gate") {
+    go(adult ? "parent" : "gate");
+    return;
+  }
+  if (
+    [
+      "home",
+      "games",
+      "stories",
+      "practice",
+      "reviews",
+      "stickers",
+      "footprints",
+      ...parents.filter((v) => !["unit", "source", "remove"].includes(v)),
+    ].includes(cmd)
+  ) {
+    if (cmd === "compose") {
+      bookId = builtIn.id;
+      draft = null;
+    }
+    go(cmd);
+    return;
+  }
+  if (cmd === "demo") {
+    start("demo", "seed");
+    return;
+  }
+  if (cmd === "demostep") {
+    if (!s.step) {
+      s.step++;
+      save();
+      draw();
+      speak(prompt(s, []));
+    } else {
+      p.demo = true;
+      p.stickers.star ??= 0;
+      delete p.sessions[active];
+      active = null;
+      result = {
+        demo: true,
+        title: "种子住进花盆啦",
+        detail: "入园示例完成，不计入教材记录。",
+      };
+      save();
+      go("done");
+    }
+    return;
+  }
+  if (cmd === "start") {
+    const t = tasks().find((t) => t.id === id);
+    if (t) start("game", id, { task: t });
+    return;
+  }
+  if (cmd === "picture") {
+    const story = picturebooks.find((b) => b.id === id);
+    if (!story) return;
+    p.reading ||= {};
+    const savedPage = p.reading[id] || 0;
+    const pageIndex = savedPage >= story.pages.length ? 0 : Math.min(savedPage, story.pages.length - 1);
+    start("picture", "storybook:" + id, {
+      storyId: id,
+      step: pageIndex,
+      text: story.pages[pageIndex],
+      voicePaused: false,
+    });
+    if (!session().voicePaused) tell(session());
+    return;
+  }
+  if(cmd==='meet' && s?.kind==='picture' && pageAnimals(s.storyId,s.step).includes(id)){
+    const label=animalNotes[id].join('。');
+    root.querySelectorAll('.puppet-choices button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.act==='meet:'+id)));
+    root.querySelector('.animal-clue').textContent=label+(!p.settings.sound?'（已静音）':'');
+    speak(label);
+    return;
+  }
+  if (cmd === "speakpage") {
+    const story = picturebooks.find((b) => b.id === s.storyId);
+    s.voicePaused = false;
+    draw();
+    tell(s,true);
+    return;
+  }
+  if (cmd === "voice") {
+    if (s.voicePaused) {
+      s.voicePaused = false;
+      tell(s);
+    } else {
+      s.voicePaused = true;
+      pauseReading();window.speechSynthesis?.cancel();
+    }
+    draw();
+    return;
+  }
+  if (cmd === "storyprev") {
+    if (s.step > 0) {
+      s.step--;
+      s.text = picturebooks.find((b) => b.id === s.storyId).pages[s.step];
+      p.reading[s.storyId] = Math.max(p.reading[s.storyId] || 0, s.step);
+      save();
+      draw();
+      if (!s.voicePaused) tell(s);else stopVoice();
+    }
+    return;
+  }
+  if (cmd === "storyfinish") {
+    const story = picturebooks.find((b) => b.id === s.storyId);
+    p.reading[s.storyId] = story.pages.length;
+    finish(s, "读完了：《" + story.title + "》", 2);
+    return;
+  }
+  if (cmd === "read") {
+    const [bid, uid] = args,
+      b = books().find((x) => x.id === bid),
+      u = b.units.find((x) => x.id === uid);
+    const task = {
+      book: bid,
+      unit: uid,
+      page: u.page,
+      chapter: u.title,
+      source: b.title,
+    };
+    start("story", id, {
+      task,
+      visual: u.games[0],
+      text: u.text.split(/(?<=[。！？.!?])\s*/)[0] || u.text,
+      fullText: u.text,
+    });
+    return;
+  }
+  if (cmd === "storynext") {
+    if (s.kind === "picture") {
+      const story = picturebooks.find((b) => b.id === s.storyId);
+      s.step = Math.min(s.step + 1, story.pages.length - 1);
+      s.text = story.pages[s.step];
+      p.reading[s.storyId] = Math.max(p.reading[s.storyId] || 0, s.step);
+      save();
+      draw();
+      if (!s.voicePaused) tell(s);else stopVoice();
+      return;
+    }
+    if (s.step) finish(s, "听完了：" + s.task.chapter, 2);
+    else {
+      s.step++;
+      s.text = s.fullText;
+      save();
+      draw();
+      speak(s.text);
+    }
+    return;
+  }
+  if (cmd === "resume") {
+    if (!p.sessions[p.last]) return;
+    active = p.last;
+    if (session().kind === "picture") {
+      paused = false;
+      lastTick = lastInput = Date.now();
+      go("picture");
+      if (!session().voicePaused) tell(session());
+      return;
+    }
+    if(session().task?.type === "chime" && !p.settings.sound) {
+      go("games"); message="语音已关闭，换个游戏吧。这次不计成绩。"; draw(); return;
+    }
+    paused = true;
+    go("play");
+    return;
+  }
+  if (cmd === "pause") {
+    stopChime();
+    tick();
+    paused = true;
+    stopVoice();
+    save();
+    draw();
+    return;
+  }
+  if (cmd === "unpause") {
+    paused = false;
+    lastTick = lastInput = Date.now();
+    draw();
+    if(s.kind === "picture" && !s.voicePaused) tell(s);
+    return;
+  }
+  if (cmd === "listen") {
+    speak(prompt(s, s.tasks || []));
+    return;
+  }
+  if (cmd === "together" || cmd === "hint") {
+    const h = cmd === "together" ? "亲子共玩" : "提示后完成";
+    if (!s.help.includes(h)) s.help.push(h);
+    s.itemHelp ??= [];
+    if (!s.itemHelp.includes(h)) s.itemHelp.push(h);
+    s.message =
+      cmd === "together"
+        ? "一起玩吧！请孩子指一指，再和家长轮流摆。"
+        : tips[(s.task || s.tasks[s.step]).type];
+    speak(s.message);
+  } else if (cmd === "hold") {
+    s.held = +id;
+    s.message = "再点一个位置放进去。";
+  } else if (cmd === "cup") {
+    if (s.held !== null) {
+      s.slots[s.held] = +id;
+      s.held = null;
+      s.message = "放好了，可以换个位置。";
+    } else s.message = "先选一件要放的物件。";
+  } else if (cmd === "tool") { s.tool=id;
+  } else if (cmd === "place") {
+    const tool=s.tool||"bridge", other=tool==="bridge"?"tree":"bridge";
+    if(s[other]===+id) s[other]=null;
+    s[tool]=+id; s.tool=other; s.message="";
+  } else if (cmd === "role") { s.role=+id;
+  } else if (cmd === "predict") { s.prediction=+id;
+  } else if (cmd === "observewater" && s.prediction!=null) { s.observed=true;
+  } else if (cmd === "turn") {
+    s.turns ??= [0,1]; s.turns[+id] = (s.turns[+id]+1)%4; s.message="";
+  } else if (cmd === "chime") {
+    stopVoice();
+    s.heard=false; s.selection=[]; s.message="仔细听……"; draw();
+    let played;
+    try { played=await ring(s.rings); } catch { if (page === "play" && session()===s) { s.message="铃声未能播放，可以重试或换个游戏。这次不计成绩。"; draw(); } return; }
+    if (!played || page !== "play" || session()!==s || paused) return;
+    s.heard=true; s.message="你听见了几下？";
+  } else if (cmd === "choose") {
+    if (["find","chime","float"].includes(s.task.type)) s.selection = [+id];
+    else if (["pattern","theatre"].includes(s.task.type)) { if(s.selection.length<2) s.selection.push(+id); }
+    else if (s.selection.includes(+id))
+      s.selection = s.selection.filter((n) => n !== +id);
+    else s.selection.push(+id);
+    s.message = "";
+  } else if (cmd === "undo") {
+    s.slots.fill(null);
+    s.held = null;
+    s.selection = [];
+    if(s.task?.type === "puzzle") s.turns=[0,1];
+    for(const key of ["tree","bridge","tool","observed","prediction","role"]) delete s[key];
+    s.message = "再来摆一摆。";
+  } else if (cmd === "check") {
+    if(incomplete(s)){s.message=nextAction(s); speak(s.message); draw(); return;}
+    if(!canSubmit(s)) return;
+    if(s.task.type==="theatre") { finish(s,"讲完了我的花园故事",3); return; }
+    if(s.task.type === "chime" && (!s.heard || !s.selection.length || !p.settings.sound)) return;
+    const ok = valid(s),
+      a =
+        s.task.type === "bridge" ? `桥在第${s.bridge+1}格，树在第${s.tree+1}格` : s.task.type === "float" ? ['软木塞','小石子'][s.selection[0]] : s.task.type === "puzzle" ? `红片、黄片的朝向：${(s.turns||[0,1]).map(n=>n*90+'°').join('、')}` : s.task.type === "pattern" ? s.selection.map(i=>['花','叶'][i]).join('、') : s.task.type === "chime" ? `响了 ${s.rings} 下，选择 ${s.selection[0]} 下` : s.task.type === "match"
+          ? s.slots
+              .map((x) => (x === null ? "未放" : `位置${x + 1}`))
+              .join("、")
+          : s.selection
+              .map(
+                (x) =>
+                  (s.task.type === "find"
+                    ? ["三角形", "圆形", "正方形"]
+                    : ["种子", "发芽", "开花"])[x],
+              )
+              .join("、") || "未选择";
+    observe(p, s.task.type === "chime" ? {...s.task, rings:s.rings} : s.task, ok, a, s.help, s.alt);
+    s.answers.push({ ok, answer: a, help: [...s.help] });
+    if (ok) {
+      finish(s, s.task.title, 3);
+      return;
+    }
+    s.message = tips[s.task.type];
+    speak(s.message);
+    if (!s.help.includes("提示后完成")) s.help.push("提示后完成");
+  } else if (cmd === "quiz") {
+    const q = p.assigned;
+    if (q) start("quiz", q.id, { tasks: q.tasks, level: q.level });
+    return;
+  } else if (cmd === "answer") {
+    s.held = +id;
+  } else if (cmd === "answercheck") {
+    if (s.feedback || s.held === null) return;
+    const t = s.tasks[s.step],
+      q = question(t.type),
+      ok = s.held === q[2];
+    s.feedback = { ok };
+    const t2 = t.baseId ? t : { ...t, id: `${t.id}:question`, baseId: t.id };
+    observe(p, t2, ok, q[1][s.held], s.itemHelp || []);
+    s.answers.push({
+      task: t2.id,
+      ok,
+      answer: q[1][s.held],
+      help: [...(s.itemHelp || [])],
+    });
+  } else if (cmd === "next") {
+    if (!s.feedback) return;
+    if (s.step + 1 >= s.tasks.length) {
+      finish(s, s.review ? "原题回顾" : "章节练习", s.review ? 0 : 3);
+      return;
+    }
+    s.step++;
+    s.held = null;
+    s.feedback = null;
+    s.message = "";
+    s.itemHelp = [];
+    speak(prompt(s, s.tasks));
+  } else if (cmd === "retry" || cmd === "alt") {
+    const t = p.mistakes[id]?.task;
+    if (!t) return;
+    if (cmd === "retry" && t.baseId)
+      start("quiz", `review:${id}`, { tasks: [t], review: true });
+    else
+      start("game", cmd === "alt" ? `${id}:alt` : id, {
+        task: t,
+        alt: cmd === "alt",
+      });
+    return;
+  } else if (cmd === "buy") {
+    if(!Object.hasOwn(stickers,id)) return;
+    offer=moving=null;
+    if(id in p.stickers) moving=id;
+    else if(balance(p)<stickers[id][1]) message=`还差 ${stickers[id][1]-balance(p)} 颗种子。`;
+    else offer=id;
+  } else if(cmd === 'cancelsticker') { offer=moving=null;
+  } else if(cmd === 'exchange' && page==='stickers' && offer===id) {
+    offer=null;
+    if (!(id in p.stickers) && balance(p)>=stickers[id][1]) {
+      p.ledger["sticker/" + id] = {
+        amount: -stickers[id][1],
+        day: dateKey(Date.now(), p.zone),
+        title: stickers[id][0],
+      };
+      p.stickers[id] = spots.findIndex((_,i)=>!Object.values(p.stickers).includes(i));
+      message = "贴纸种好啦！";
+    }
+  } else if (cmd === "move") {
+    if(Object.hasOwn(p.stickers,id)) { moving=id; offer=null; }
+  } else if(cmd==='plant' && moving && spots[+id] && !Object.entries(p.stickers).some(([k,pos])=>k!==moving && pos===+id)) {
+    p.stickers[moving]=+id; moving=null; message='换好位置啦。';
+  } else if (cmd === "unit" && adult) {
+    [bookId, unitId] = args;
+    go("unit");
+    return;
+  } else if (cmd === "source" && adult) {
+    const form=root.querySelector('#unit');
+    if(form) pageEdits={book:bookId,id:unitId,title:form.elements.title.value,text:form.elements.text.value,related:form.elements.related?.value};
+    const { sourceFile } = await import("./pdf.js");
+    const f = await sourceFile("get", `${p.id}/${args[0]}`);
+    if (!adult || !f) return;
+    sourceURL = URL.createObjectURL(f);
+    go("source");
+    return;
+  } else if (cmd === "assign" && adult && draft?.tasks.length) {
+    if (p.assigned && p.sessions[`quiz/${p.assigned.id}`]) {
+      message = "已有练习正在进行，请先完成。";
+      draw();
+      return;
+    }
+    p.assigned = {
+      id: randomId(),
+      tasks: draft.tasks,
+      level: draft.level,
+    };
+    save();
+    draft = null;
+    go("home");
+    return;
+  } else if (cmd === "prevweek" || cmd === "nextweek") {
+    week = Math.min(0, week + (cmd === "prevweek" ? -1 : 1));
+  } else if ((cmd === "deleteprofile" || cmd === "remove") && adult) {
+    removeId = cmd === "deleteprofile" ? "profile" : id;
+    go("remove");
+    return;
+  }
+  save();
+  draw();
+}
+function invalidate(bid, uid) {
+  const touches = (t) => t?.book === bid && (!uid || t?.unit === uid);
+  for (const [key, val] of Object.entries(p.sessions))
+    if (touches(val.task) || val.tasks?.some(touches)) delete p.sessions[key];
+  if (p.assigned?.tasks.some(touches)) p.assigned = null;
+  if (!p.sessions[p.last])
+    p.last =
+      Object.keys(p.sessions)
+        .filter((k) => !k.startsWith("demo/"))
+        .at(-1) || null;
+}
+async function digestPin(pin, salt) {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  return sha256Hex(data);
+}
+async function submit(form) {
+  const data = new FormData(form),
+    field = (k) => String(data.get(k) || "").trim();
+  if(form.hasAttribute('data-observation')&&adult&&page==='pocket'){
+    const item=p.pocket?.find(n=>n.id===form.dataset.key);
+    if(item){item.observation=field('observation').slice(0,240);save();message='观察已保存。';draw();}return;
+  }
+  switch (form.id) {
+    case "profile": {
+      if (!field("nick")) throw Error("请填写昵称。");
+      const salt = randomId();
+      p = makeProfile(
+        field("nick"),
+        field("avatar"),
+        stage,
+        await digestPin(field("pin"), salt),
+      );
+      p.salt = salt;
+      save();
+      go("home");
+      break;
+    }
+    case 'addChild':{
+      if(!adult||page!=='family')return;
+      if(!field('nick')||!Object.hasOwn(stages,field('stage')))throw Error('请填写昵称并选择学段。');
+      const next=makeProfile(field('nick'),'rabbit',field('stage'),p.pin);next.salt=p.salt;
+      switchChild(p,next);adoptChild(next);break;
+    }
+    case "gate":
+      if ((await digestPin(field("pin"), p.salt)) !== p.pin)
+        throw Error("PIN 没有对上，请家长再试一次。");
+      adult = true;
+      go("parent");
+      break;
+    case "settings":
+      if (!adult) return;
+      if (!field("nick")) throw Error("请填写昵称。");
+      p.nick = field("nick");
+      if(['rabbit','cat','bird'].includes(field('avatar'))) p.avatar=field('avatar');
+      if(Object.hasOwn(stages,field("stage"))) p.stage = field("stage");
+      schoolTab='lessons';lessonId=null;subjectFilter=causeFilter='';
+      p.settings = {
+        ...p.settings,
+        level: field("level"),
+        sound: data.has("sound"),
+        motion: data.has("motion"),
+      };
+      save();
+      go("home");
+      break;
+    case "unit": {
+      if (!adult || book().sample) return;
+      const u = unit(),
+        text = field("text");
+      if (!text || !field("title")) throw Error("请先填写原页内容和活动名称。");
+      if (u.ready && (text !== u.text || field("title") !== u.title)) {
+        invalidate(bookId, u.id);
+        u.id = String(u.page) + "v" + Date.now();
+        unitId = u.id;
+      }
+      Object.assign(u, {
+        title: field("title"),
+        text,
+        games: p.stage==='garden'?templates(text):[],
+        related:curriculum(p).find(l=>l.id===field('related'))?.id,
+        ready: true,
+      });
+      save();
+      go("shelf");
+      break;
+    }
+    case "compose": {
+      if (!adult) return;
+      const units = data.getAll("unit"),
+        count = +field("count");
+      if (!units.length) throw Error("请至少勾选一个可用章节。");
+      draft = {
+        units,
+        count,
+        level: field("level"),
+        tasks: chooseAcrossUnits(tasks().filter(t=>hasWrittenQuestion(t.type) && t.book===bookId), units,count),
+      };
+      message = "";
+      draw();
+      break;
+    }
+    case "confirmRemove": {
+      if (!adult || (await digestPin(field("pin"), p.salt)) !== p.pin)
+        throw Error("请输入正确的家长 PIN。");
+      const { sourceFile } = await import("./pdf.js");
+      if (removeId === "profile") {
+        for(const k of p.voices||[])await voiceFile('delete',p.id+'/'+k);
+        for (const b of p.books) await sourceFile("delete", `${p.id}/${b.id}`);
+        const next=forgetChild(p);stage=null;adoptChild(next);
+      } else {
+        await sourceFile("delete", `${p.id}/${removeId}`);
+        invalidate(removeId);
+        p.books = p.books.filter((b) => b.id !== removeId);
+        save();
+        go("shelf");
+      }
+      break;
+    }
+  }
+}
+async function importFile(file) {
+  if (!file || busy || !adult) return;
+  const owner = p.id, importStage=p.stage;
+  busy = true;
+  message = "";
+  draw();
+  try {
+    const { parseBook, sourceFile } = await import("./pdf.js");
+    const b = await parseBook(file);
+    if (p?.id !== owner||p.stage!==importStage) return;
+    b.stage=importStage;
+    if(importStage!=='garden'){b.id=importStage+'-'+b.id;b.units.forEach(u=>{u.games=[];});}
+    if (p.books.some((x) => x.id === b.id))
+      throw Error("这份教材已经在书架上了。");
+    await sourceFile("put", `${owner}/${b.id}`, file);
+    if(p?.id!==owner||p.stage!==importStage){ await sourceFile('delete',`${owner}/${b.id}`);return; }
+    p.books.push(b);
+    save();
+    if (adult && page === "shelf") message = "已读取教材，请逐页核对后发布。";
+  } catch (e) {
+    if (adult && page === "shelf")
+      message =
+        e.name === "PasswordException"
+          ? "这份 PDF 需要密码，请选择可读取的版本。"
+          : e.name === "InvalidPDFException"
+            ? "文件无法识别，请更换完整的 PDF。"
+            : e.message;
+  } finally {
+    busy = false;
+    draw();
+  }
+}
+async function loadFamilyVoice(file){
+  if(file.size>8*1024*1024)throw Error('录音超过 8 MB，请选择较短的一段。');
+  const owner=p.id,k=voiceKey(),url=URL.createObjectURL(file),probe=new Audio();
+  try{
+    const duration=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('无法读取录音。')),8000);probe.onloadedmetadata=()=>{clearTimeout(timer);resolve(probe.duration);};probe.onerror=()=>{clearTimeout(timer);reject(Error('这段录音无法解码，请试试 MP3 或 WAV。'));};probe.src=url;});
+    if(!Number.isFinite(duration)||duration<=0||duration>180)throw Error('请选择不超过 3 分钟的音频。');
+    if(p?.id!==owner||!adult||page!=='voices'||voiceKey()!==k)return;
+    await voiceFile('put',owner+'/'+k,file);
+    if(p?.id!==owner)return;
+    p.voices=[...new Set([...(p.voices||[]),k])];save();message='这一页已换成家人的声音。';draw();
+  }finally{probe.removeAttribute('src');probe.load();URL.revokeObjectURL(url);}
+}
+root.addEventListener("click", async (e) => {
+  const target = e.target.closest("[data-act]");
+  if (!target || target.disabled) return;
+  lastInput = Date.now();
+  message = "";
+  try {
+    await act(target.dataset.act);
+  } catch (err) {
+    showError(err);
+  }
+});
+root.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const button = form.querySelector('button:not([type="button"])');
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try {
+    await submit(form);
+  } catch (err) {
+    showError(err);
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+root.addEventListener("change", (e) => {
+  const el = e.target;
+  if(adult&&page==='voices'){
+    if(el.id==='voiceBook'){voiceBook=el.value;voicePage=0;draw();return;}
+    if(el.id==='voicePage'){voicePage=Number(el.value);draw();return;}
+    if(el.id==='voicePace'){p.settings.storyPace=el.value;save();draw();return;}
+    if(el.id==='voiceUpload'&&el.files[0])loadFamilyVoice(el.files[0]).catch(showError);
+  }
+  if(el.id==='journalDay') {journalDay=el.value; draw(); return;}
+  if (el.id === "upload") {
+    importFile(el.files[0]);
+    return;
+  }
+  if (el.id === "bookSelect") {
+    bookId = el.value;
+    draft = null;
+    draw();
+    return;
+  }
+  if (el.closest("#compose") && draft) {
+    draft = null;
+    root.querySelector("#compose + section")?.remove();
+  }
+  if (el.id === "filter") {
+    filter = el.value;
+    unitFilter = "";
+    draw();
+  }
+  if (el.id === "unitFilter") {
+    unitFilter = el.value;
+    draw();
+  }
+  if (el.id === "statusFilter") {
+    statusFilter = el.value;
+    draw();
+  }
+});
+root.addEventListener('input',e=>{
+  if(page==='lesson' && e.target.id==='modelValue'){
+    const l=curriculum(p).find(l=>l.id===lessonId),w=schoolState(p).work[lessonId];
+    w.n=Number(e.target.value);root.querySelector('#diagram').innerHTML=diagram(l,w.n);root.querySelector('#modelRead').textContent=l.read(w.n);
+    try{save();}catch(err){showError(err);}return;
+  }
+  if(e.target.matches('#unit textarea[name=text]')&&root.querySelector('#unitPreview'))root.querySelector('#unitPreview').textContent=pagePreview(e.target.value);
+});
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden){root.querySelector('.dance-media')?.pause();root.querySelector('#voiceSample')?.pause();}
+  if (document.hidden && ["play","picture"].includes(page)) {
+    stopChime();
+    tick(true);
+    paused = true;
+    stopVoice();
+    try {
+      save();
+    } catch (err) {
+      showError(err);
+    }
+    draw();
+  }
+  lastTick = Date.now();
+});
+window.addEventListener("pagehide", () => {
+  if(p && JSON.parse(localStorage.getItem(key))?.id!==p.id)return;
+  tick();
+  save();
+});
+window.addEventListener('storage',e=>{if(e.key===key && JSON.parse(e.newValue)?.id!==p?.id) location.reload();});
+setInterval(() => {
+  if (["play","picture"].includes(page) && !paused && !document.hidden) {
+    tick();
+    try {
+      save();
+    } catch (err) {
+      paused = true;
+      showError(err);
+    }
+  }
+}, 3000);
+draw();
+
+root.addEventListener("dragstart", (e) => {
+  const item = e.target.closest("[data-piece]");
+  if (item)
+    e.dataTransfer.setData("application/x-garden-piece", item.dataset.piece);
+});
+root.addEventListener("dragover", (e) => {
+  if (e.target.closest("[data-target]")) e.preventDefault();
+});
+root.addEventListener("drop", async (e) => {
+  const target = e.target.closest("[data-target]");
+  const value = e.dataTransfer.getData("application/x-garden-piece");
+  if (!target || !/^\d+$/.test(value) || !session() || paused) return;
+  e.preventDefault();
+  lastInput = Date.now();
+  session().held = Number(value);
+  try {
+    await act("cup:" + target.dataset.target);
+  } catch (err) {
+    showError(err);
+  }
+});
+
+
