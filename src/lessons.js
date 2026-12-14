@@ -39,7 +39,36 @@ const text=(x,y,s,color=ink,size)=>`<text x="${x}" y="${y}" text-anchor="middle"
 const line=(x,y,xx,yy,color=ink,w=2)=>`<path d="M${x} ${y}L${xx} ${yy}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`;
 const range=n=>Array.from({length:n},(_,i)=>i);
 const r1=v=>Math.round(v*10)/10;
+const svgEsc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export function lessonRead(l, n) {
+  if (typeof l.read === "function") return l.read(n);
+  const step = l.steps?.[n] || l.steps?.[0];
+  return step ? `${step.label}：${step.detail}` : l.intro || "";
+}
 export function diagram(l,n){
+  if (l.ai && Array.isArray(l.steps) && l.steps.length) {
+    const idx = Math.max(0, Math.min(l.steps.length - 1, Number(n) || 0));
+    const cur = l.steps[idx];
+    const total = l.steps.length;
+    const span = total > 1 ? 210 / (total - 1) : 0;
+    const dots = l.steps
+      .map(
+        (_, i) =>
+          `<circle cx="${70 + i * span}" cy="30" r="${i === idx ? 10 : 6}" fill="${i === idx ? red : i < idx ? green : "#fff"}" stroke="${i === idx ? red : blue}" stroke-width="2"/>` +
+          text(70 + i * span, 34, i + 1, i <= idx ? "#fff" : ink, 11),
+      )
+      .join("");
+    const art =
+      line(70, 30, 280, 30, "#c8d7cf", 3) +
+      dots +
+      rect(26, 54, 298, 76, "#fffdf5", 14) +
+      `<rect x="26" y="54" width="298" height="76" rx="14" fill="none" stroke="${blue}" stroke-width="2"/>` +
+      text(175, 81, svgEsc(`第 ${idx + 1} 步 · ${cur.label}`), red, 14) +
+      text(175, 111, svgEsc(cur.visual || cur.label), ink, 17) +
+      text(175, 152, svgEsc(`${l.subject} · AI 教材微课（共 ${total} 步）`), blue, 12);
+    return `<svg class="lesson-diagram" viewBox="0 0 350 166" role="img" aria-label="${svgEsc(lessonRead(l, idx))}">${art}</svg>`;
+  }
   let art='';
   switch(l.id){
     case 'fraction':art=range(4).map(i=>`<g transform="translate(0 ${i<n?-8:5})">${rect(35+70*i,55,66,57,i<n?'#d89251':'#ead7a7',12)}${rect(43+70*i,64,50,33,i<n?'#f6c984':'#f9e6bf',9)}${line(53+70*i,77,58+70*i,71,'#bd894b',3)}${line(63+70*i,83,68+70*i,77,'#bd894b',3)}</g>`).join('')+text(172,147,'平均分成 4 份');break;

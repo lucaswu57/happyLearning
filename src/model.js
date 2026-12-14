@@ -5,14 +5,16 @@ export const stages = {
   primary: ["小学", "探索手册", "背上小书包，踏上知识探索之旅。", "backpack"],
   junior: ["初中", "学习工作台", "整理线索，建立自己的知识地图。", "telescope"],
 };
-export const modes = { match: "送一送", find: "找一找", order: "排一排", puzzle: "拼一拼", pattern: "接着铺", chime: "听声小站" };
+export const modes = { match: "送一送", find: "找一找", order: "排一排", puzzle: "拼一拼", pattern: "接着铺", chime: "听声小站", "ai-pick": "AI 找一找", "ai-order": "AI 排一排" };
 export const names = {
   match: "野餐摆桌",
   find: "圆形在哪里",
   order: "种子的旅行",
   puzzle: "合上小月饼", pattern: "花叶小路", chime: "铃声响几下",
+  "ai-pick": "AI 探索选一选",
+  "ai-order": "AI 步骤排一排",
 };
-export const goals = { match: "一一对应", find: "辨认圆形", order: "生长顺序", puzzle: "图形拼合", pattern: "重复规律", chime: "听辨次数" };
+export const goals = { match: "一一对应", find: "辨认圆形", order: "生长顺序", puzzle: "图形拼合", pattern: "重复规律", chime: "听辨次数", "ai-pick": "教材理解", "ai-order": "事件顺序" };
 export const homeNotes = {
   match: "准备吃饭时，请孩子给每只碗配一把勺子，再看看有没有空位。",
   find: "在家找两件圆形物品，用手指沿着它们的边缘走一圈。",
@@ -20,20 +22,26 @@ export const homeNotes = {
   puzzle: "把一个纸圆对折，由大人沿折痕剪开。转一转两块纸，看能拼出几种方向的圆。",
   pattern: "用手边两种积木交替铺一条路，轮流接上下一块。",
   chime: "一人轻轻拍手，另一人闭眼听，再用手指表示听到了几下。轮流试试。",
+  "ai-pick": "结合刚刚的故事内容，请孩子在生活中找一个相似的例子讲给你听。",
+  "ai-order": "用三张小纸片画出今天的三步顺序，打乱后再请孩子排一排。",
 };
 export const instructions = {
   match: "给每个杯子放一根吸管。",
   find: "找一找，哪一个是圆形？",
   order: "从最早开始，依次点出植物长大的样子。",
   puzzle: "转动两块半圆月饼，把盘子里的圆拼满。", pattern: "看看花和叶子怎么排，接着铺两块。", chime: "听小铃响完，再选听到了几下。",
+  "ai-pick": "听一听题目，挑出最合适的一张卡片。",
+  "ai-order": "想一想先后顺序，依次点出三张卡片。",
 };
 export const tips = {
   match: "看看，还有哪只杯子是空的？每杯只放一根。",
   find: "用手指绕一圈，圆形没有尖尖的角。",
   order: "种子先发芽，最后才会开花。",
   puzzle: "让两条直边贴在一起，两块月饼不要叠起来。", pattern: "一朵花，一片叶，再来一朵花、一片叶。", chime: "每听到一声就伸出一根手指，再数一数。",
+  "ai-pick": "再听一遍题目里的提示词，慢慢挑一挑。",
+  "ai-order": "先想一想最开始发生什么，最后又是什么。",
 };
-export const symbols = { match: "cup-soda", find: "shapes", order: "sprout", puzzle: "circle", pattern: "flower", chime: "volume-2" };
+export const symbols = { match: "cup-soda", find: "shapes", order: "sprout", puzzle: "circle", pattern: "flower", chime: "volume-2", "ai-pick": "sparkles", "ai-order": "list-ordered" };
 const extraStations = [
   ["bridge", "搭一搭", "河边的小桥", "空间关系", "把桥搭在河上，再把树种在桥旁的岸上。", "桥在蓝色河面，树在紧挨着桥的草地。", "map", "用一条布当河，两侧放纸当岸，换个位置再搭一次桥。"],
   ["float", "小小实验桌", "水盆里的发现", "观察沉浮", "先猜哪一样会浮起来，再放进水盆看一看。", "看看水面的蓝线，什么留在了线上？", "glass-water", "回想刚才的水盆，说一说软木塞停在哪里、小石子停在哪里。"],
@@ -117,8 +125,8 @@ export function activities(p) {
   return [builtIn, ...p.books.filter(b=>(b.stage||'garden')==='garden')].flatMap((b) =>
     b.units
       .filter((u) => u.ready)
-      .flatMap((u) =>
-        u.games.map((type) => ({
+      .flatMap((u) => {
+        const builtinTasks = (u.games || []).map((type) => ({
           id: [b.id, u.id, type].join(":"),
           book: b.id,
           unit: u.id,
@@ -128,8 +136,23 @@ export function activities(p) {
           type,
           title: names[type],
           goal: goals[type],
-        })),
-      ),
+        }));
+        const aiGames = (u.ai?.games || []).map((g, idx) => ({
+          id: [b.id, u.id, g.id || `${g.type}-${idx + 1}`].join(":"),
+          book: b.id,
+          unit: u.id,
+          page: u.page,
+          source: b.title,
+          chapter: u.title,
+          type: g.type,
+          title: g.title,
+          goal: g.goal || u.ai.goal,
+          homeNote: g.homeNote || u.ai.homeNote,
+          aiGame: g,
+          aiQuestion: u.ai?.questions?.[idx] || null,
+        }));
+        return [...builtinTasks, ...aiGames];
+      }),
   );
 }
 export function templates(text) {

@@ -46,6 +46,8 @@ import {
   compose,
   settings,
   report,
+  aiSettingsPage,
+  weekRange,
 } from "./parent.js";
 import { play, valid, prompt, question } from "./play.js";
 import { picturebooks } from "./picturebooks.js";
@@ -59,7 +61,18 @@ import { ring, stopChime, canSubmit } from "./workshop.js";
 import { homeNotes, hasWrittenQuestion } from "./model.js";
 import {familyPage,siblings,switchChild,forgetChild,assertCurrent} from './family.js';
 import {schoolHome,schoolLesson,schoolState,curriculum,beginLesson,markLesson,schoolTabs,stageSubjects,startChallenge,pickChallenge,submitChallenge,nextChallenge,challengePage,schoolReport} from './school.js';
-import {diagram} from './lessons.js';
+import {diagram, lessonRead} from './lessons.js';
+import {
+  AI_PRESETS,
+  DEMO_TEXTBOOKS,
+  loadAiConfig,
+  saveAiConfig,
+  getServerAiStatus,
+  testAiConnection,
+  generateGardenUnit,
+  generateSchoolLesson,
+  generateWeeklyDiagnosis,
+} from './ai.js';
 
 const root = document.querySelector("#app");
 let p = JSON.parse(localStorage.getItem(key) || "null");
@@ -90,6 +103,7 @@ const session = () => p?.sessions[active];
 let offer=null, moving=null, journalDay='', shelfFilter='all';
 let pageEdits=null;
 let songId='star',voiceBook='crow-water',voicePage=0,sampleURL='';
+let aiBusy=false, aiServer={available:false,serverConfigured:false}, aiTest={busy:false,result:''};
 const voiceKey=()=>voiceBook+'/'+(voicePage+1);
 function tell(s,restart=false){window.speechSynthesis?.cancel();return readPage(p,s,{restart,status:t=>{const label=root.querySelector('#voiceStatus');if(label)label.textContent=t;}});}
 let schoolTab='lessons', lessonId=null, subjectFilter='', causeFilter='';
@@ -187,7 +201,7 @@ function go(dest) {
   if (
     p &&
     p.stage !== "garden" &&
-    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract"].includes(dest)
+    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai"].includes(dest)
   )
     dest = "home";
   if (parents.includes(dest) && !adult) dest = "gate";
@@ -197,6 +211,12 @@ function go(dest) {
   }
   message = "";
   page = dest;
+  if (dest === "ai") {
+    getServerAiStatus(true).then((s) => {
+      aiServer = s;
+      if (page === "ai") draw();
+    });
+  }
   draw();
   window.scrollTo(0, 0);
 }
@@ -234,8 +254,8 @@ function finish(s, h, amount) {
       .map((t) => t.goal) || [];
   if (s.kind === "quiz" && p.assigned?.id === s.id) p.assigned = null;
   result = {
-    noteId:s.kind==='picture'?'picture/'+s.storyId:'activity/'+(s.task?.type||s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type||s.tasks?.[0]?.type||s.visual),
-    note: s.kind === "picture" ? picturebooks.find(b=>b.id===s.storyId)?.prompt : homeNotes[s.task?.type || s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type || s.tasks?.[0]?.type || s.visual],
+    noteId:s.kind==='picture'?'picture/'+s.storyId:'activity/'+(s.task?.id||s.task?.type||s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type||s.tasks?.[0]?.type||s.visual),
+    note: s.kind === "picture" ? picturebooks.find(b=>b.id===s.storyId)?.prompt : (s.task?.homeNote || s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.homeNote || s.tasks?.[0]?.homeNote || homeNotes[s.task?.type || s.tasks?.find((_,i)=>!s.answers[i]?.ok)?.type || s.tasks?.[0]?.type || s.visual]),
     title: h,
     earned,
     review: s.review,
@@ -427,7 +447,9 @@ function content() {
     case "shelf":
       return shelf(p, busy);
     case "unit":
-      return unitPage(book(),pageEdits?.id===unitId && pageEdits?.book===bookId ? {...unit(),text:pageEdits.text,title:pageEdits.title,related:pageEdits.related}:unit());
+      return unitPage(book(),pageEdits?.id===unitId && pageEdits?.book===bookId ? {...unit(),text:pageEdits.text,title:pageEdits.title,related:pageEdits.related}:unit(),{aiBusy,aiLessons:p.aiLessons||[]});
+    case "ai":
+      return aiSettingsPage(loadAiConfig(), aiServer, aiTest);
     case "source":
       return (
         title("教材原页", esc(book().title)) + btn(`unit:${bookId}:${unitId}`,'回去继续核对','arrow-left')+
@@ -438,7 +460,7 @@ function content() {
     case "settings":
       return settings(p);
     case "report":
-      return p.stage === "garden" ? report(p, week) : schoolReport(p, week);
+      return p.stage === "garden" ? report(p, week, aiBusy) : schoolReport(p, week, aiBusy);
     case "remove":
       return (
         title(
@@ -515,6 +537,99 @@ async function act(action) {
   if(cmd==='child' && adult && page==='family'){
     const next=siblings(p).find(c=>c.id===id);
     if(next){switchChild(p,next);adoptChild(next);}return;
+  }
+  if(cmd==='aidemo' && adult && page==='shelf'){
+    const demo=DEMO_TEXTBOOKS[p.stage]||DEMO_TEXTBOOKS.garden;
+    const form=root.querySelector('#quickText');
+    if(form){form.elements.title.value=demo.title;form.elements.text.value=demo.text;form.elements.text.focus();}
+    return;
+  }
+  if(cmd==='aitest' && adult && page==='ai'){
+    if(aiTest.busy)return;
+    const form=root.querySelector('#aiConfig');
+    const override=form?saveAiConfig({preset:form.elements.preset.value,baseUrl:form.elements.baseUrl.value,model:form.elements.model.value,apiKey:form.elements.apiKey.value}):loadAiConfig();
+    aiTest={busy:true,result:'正在连接 DeepSeek 测试接口…'};draw();
+    try{
+      const r=await testAiConnection(override);
+      aiTest={busy:false,result:`连接成功！模型：${r.model}，响应耗时 ${r.ms} ms。`};
+    }catch(err){
+      aiTest={busy:false,result:String(err.message||err)};
+    }
+    draw();return;
+  }
+  if(cmd==='aigenunit' && adult && page==='unit'){
+    if(aiBusy || book()?.sample)return;
+    const form=root.querySelector('#unit'), u=unit();
+    const curTitle=form?form.elements.title.value.trim():u.title;
+    const curText=form?form.elements.text.value.trim():u.text;
+    if(!curText){message='请先输入或核对教材正文，再点击 AI 生成。';draw();return;}
+    aiBusy=true; message='DeepSeek 正在解析教材并生成结构化互动内容，请稍候…';
+    pageEdits={book:bookId,id:unitId,title:curTitle,text:curText,related:form?.elements.related?.value};
+    draw();
+    try{
+      if(p.stage==='garden'){
+        const aiData=await generateGardenUnit({title:curTitle,text:curText,level:p.settings.level});
+        u.title=curTitle; u.text=curText; u.ai=aiData;
+        pageEdits=null; save();
+        message=`DeepSeek（${aiData.model}）已生成 ${aiData.games.length} 个互动关卡与 ${aiData.questions.length} 道练习题！核对后点击「确认并发布」即可给孩子玩。`;
+      }else{
+        const lesson=await generateSchoolLesson({title:curTitle,text:curText,stage:p.stage,unitId:u.id});
+        p.aiLessons=(p.aiLessons||[]).filter(l=>l.id!==u.aiLessonId);
+        p.aiLessons.push(lesson);
+        u.title=curTitle; u.text=curText; u.aiLessonId=lesson.id; u.related=lesson.id;
+        pageEdits=null; save();
+        message=`DeepSeek（${lesson.model}）已生成交互微课「${lesson.title}」（${lesson.steps.length} 步图解 + ${lesson.questions.length} 道错因题）！点击「确认并开放阅读」即可上线。`;
+      }
+    }catch(err){
+      message=String(err.message||err);
+    }finally{
+      aiBusy=false; draw();
+    }
+    return;
+  }
+  if(cmd==='aireport' && adult && page==='report'){
+    if(aiBusy)return;
+    const [a,b]=weekRange(p,week), inside=d=>d>=a&&d<=b;
+    let summary;
+    if(p.stage==='garden'){
+      const rec=p.records.filter(r=>inside(r.day)&&r.stage==='garden');
+      const mistakes=Object.values(p.mistakes).filter(m=>m.history.some(h=>inside(h.day))).map(m=>({goal:m.task.goal,title:m.task.title,status:m.status,attempts:m.history.filter(h=>inside(h.day)).length}));
+      summary={
+        completedActivities:rec.length,
+        activeDays:new Set(rec.map(r=>r.day)).size,
+        independence:{
+          independent:rec.filter(r=>r.help==='独立完成').length,
+          withHint:rec.filter(r=>r.help==='提示后完成').length,
+          withParent:rec.filter(r=>r.help==='亲子共玩').length,
+        },
+        recentTitles:rec.slice(-10).map(r=>r.title),
+        observedDifficulties:mistakes,
+      };
+    }else{
+      const st=schoolState(p), all=curriculum(p);
+      const hist=st.history.filter(h=>inside(h.day));
+      const byCause={};
+      hist.filter(h=>!h.correct&&h.cause).forEach(h=>{byCause[h.cause]=(byCause[h.cause]||0)+1;});
+      summary={
+        totalAnswers:hist.length,
+        correctAnswers:hist.filter(h=>h.correct).length,
+        errorCauses:byCause,
+        lessonsTouched:[...new Set(hist.map(h=>all.find(l=>l.id===h.lesson)?.title).filter(Boolean))],
+      };
+    }
+    aiBusy=true; message='DeepSeek 正在整理本周学习轨迹并生成家庭陪伴诊断…'; draw();
+    try{
+      const diag=await generateWeeklyDiagnosis({nick:p.nick,stage:p.stage,range:[a,b],summary});
+      p.aiReports??={};
+      p.aiReports[`${p.stage}/${a}_${b}`]=diag;
+      save();
+      message=`已更新本周 AI 成长诊断（模型：${diag.model}）。`;
+    }catch(err){
+      message=String(err.message||err);
+    }finally{
+      aiBusy=false; draw();
+    }
+    return;
   }
   if(p && p.stage!=='garden'){
     if(cmd==='schooltab' && schoolTabs.includes(id)){schoolTab=id;go('home');return;}
@@ -762,10 +877,11 @@ async function act(action) {
     if (!s.help.includes(h)) s.help.push(h);
     s.itemHelp ??= [];
     if (!s.itemHelp.includes(h)) s.itemHelp.push(h);
+    const curTask = s.task || s.tasks[s.step];
     s.message =
       cmd === "together"
         ? "一起玩吧！请孩子指一指，再和家长轮流摆。"
-        : tips[(s.task || s.tasks[s.step]).type];
+        : curTask.aiQuestion?.tip || curTask.aiGame?.tip || tips[curTask.type];
     speak(s.message);
   } else if (cmd === "hold") {
     s.held = +id;
@@ -794,7 +910,7 @@ async function act(action) {
     if (!played || page !== "play" || session()!==s || paused) return;
     s.heard=true; s.message="你听见了几下？";
   } else if (cmd === "choose") {
-    if (["find","chime","float"].includes(s.task.type)) s.selection = [+id];
+    if (["find","chime","float","ai-pick"].includes(s.task.type)) s.selection = [+id];
     else if (["pattern","theatre"].includes(s.task.type)) { if(s.selection.length<2) s.selection.push(+id); }
     else if (s.selection.includes(+id))
       s.selection = s.selection.filter((n) => n !== +id);
@@ -814,7 +930,11 @@ async function act(action) {
     if(s.task.type === "chime" && (!s.heard || !s.selection.length || !p.settings.sound)) return;
     const ok = valid(s),
       a =
-        s.task.type === "bridge" ? `桥在第${s.bridge+1}格，树在第${s.tree+1}格` : s.task.type === "float" ? ['软木塞','小石子'][s.selection[0]] : s.task.type === "puzzle" ? `红片、黄片的朝向：${(s.turns||[0,1]).map(n=>n*90+'°').join('、')}` : s.task.type === "pattern" ? s.selection.map(i=>['花','叶'][i]).join('、') : s.task.type === "chime" ? `响了 ${s.rings} 下，选择 ${s.selection[0]} 下` : s.task.type === "match"
+        s.task.type === "ai-pick"
+          ? s.task.aiGame?.items?.[s.selection[0]] || "未选择"
+          : s.task.type === "ai-order"
+            ? s.selection.map((x) => s.task.aiGame?.items?.[x] || "").join(" → ") || "未选择"
+            : s.task.type === "bridge" ? `桥在第${s.bridge+1}格，树在第${s.tree+1}格` : s.task.type === "float" ? ['软木塞','小石子'][s.selection[0]] : s.task.type === "puzzle" ? `红片、黄片的朝向：${(s.turns||[0,1]).map(n=>n*90+'°').join('、')}` : s.task.type === "pattern" ? s.selection.map(i=>['花','叶'][i]).join('、') : s.task.type === "chime" ? `响了 ${s.rings} 下，选择 ${s.selection[0]} 下` : s.task.type === "match"
           ? s.slots
               .map((x) => (x === null ? "未放" : `位置${x + 1}`))
               .join("、")
@@ -832,7 +952,7 @@ async function act(action) {
       finish(s, s.task.title, 3);
       return;
     }
-    s.message = tips[s.task.type];
+    s.message = s.task.aiGame?.tip || tips[s.task.type];
     speak(s.message);
     if (!s.help.includes("提示后完成")) s.help.push("提示后完成");
   } else if (cmd === "quiz") {
@@ -844,7 +964,7 @@ async function act(action) {
   } else if (cmd === "answercheck") {
     if (s.feedback || s.held === null) return;
     const t = s.tasks[s.step],
-      q = question(t.type),
+      q = question(t),
       ok = s.held === q[2];
     s.feedback = { ok };
     const t2 = t.baseId ? t : { ...t, id: `${t.id}:question`, baseId: t.id };
@@ -1003,6 +1123,45 @@ async function submit(form) {
       save();
       go("home");
       break;
+    case "aiConfig": {
+      if (!adult) return;
+      saveAiConfig({
+        preset: field("preset"),
+        baseUrl: field("baseUrl"),
+        model: field("model"),
+        apiKey: field("apiKey"),
+      });
+      aiTest = { busy: false, result: "" };
+      message = "AI 引擎配置已保存到本机。";
+      draw();
+      break;
+    }
+    case "quickText": {
+      if (!adult) return;
+      const t = field("title"), txt = field("text");
+      if (!t || !txt) throw Error("请填写教材标题与正文内容。");
+      const id = `${p.stage}-txt-${Date.now().toString(36)}`;
+      const b = {
+        id,
+        title: t,
+        stage: p.stage,
+        textOnly: true,
+        units: [{
+          id: "1",
+          page: 1,
+          title: `${t} · 第 1 页`,
+          text: txt,
+          ready: false,
+          games: p.stage === "garden" ? templates(txt) : [],
+        }],
+      };
+      p.books.push(b);
+      save();
+      bookId = b.id;
+      unitId = "1";
+      go("unit");
+      break;
+    }
     case "unit": {
       if (!adult || book().sample) return;
       const u = unit(),
@@ -1050,6 +1209,10 @@ async function submit(form) {
       } else {
         await sourceFile("delete", `${p.id}/${removeId}`);
         invalidate(removeId);
+        const targetBook = p.books.find((b) => b.id === removeId);
+        const removedAiIds = new Set((targetBook?.units || []).map((u) => u.aiLessonId).filter(Boolean));
+        if (removedAiIds.size && p.aiLessons)
+          p.aiLessons = p.aiLessons.filter((l) => !removedAiIds.has(l.id));
         p.books = p.books.filter((b) => b.id !== removeId);
         save();
         go("shelf");
@@ -1136,6 +1299,15 @@ root.addEventListener("change", (e) => {
     if(el.id==='voiceUpload'&&el.files[0])loadFamilyVoice(el.files[0]).catch(showError);
   }
   if(el.id==='journalDay') {journalDay=el.value; draw(); return;}
+  if (el.id === "aiPreset") {
+    const preset = AI_PRESETS[el.value];
+    const form = root.querySelector("#aiConfig");
+    if (preset && form) {
+      form.elements.baseUrl.value = preset.baseUrl;
+      form.elements.model.value = preset.model;
+    }
+    return;
+  }
   if (el.id === "upload") {
     importFile(el.files[0]);
     return;
@@ -1167,10 +1339,10 @@ root.addEventListener("change", (e) => {
 root.addEventListener('input',e=>{
   if(page==='lesson' && e.target.id==='modelValue'){
     const l=curriculum(p).find(l=>l.id===lessonId),w=schoolState(p).work[lessonId];
-    w.n=Number(e.target.value);root.querySelector('#diagram').innerHTML=diagram(l,w.n);root.querySelector('#modelRead').textContent=l.read(w.n);
+    w.n=Number(e.target.value);root.querySelector('#diagram').innerHTML=diagram(l,w.n);root.querySelector('#modelRead').textContent=lessonRead(l,w.n);
     try{save();}catch(err){showError(err);}return;
   }
-  if(e.target.matches('#unit textarea[name=text]')&&root.querySelector('#unitPreview'))root.querySelector('#unitPreview').textContent=pagePreview(e.target.value);
+  if(e.target.matches('#unit textarea[name=text]')&&root.querySelector('#unitPreview'))root.querySelector('#unitPreview').textContent=pagePreview(e.target.value,unit()?.ai);
 });
 document.addEventListener("visibilitychange", () => {
   if(document.hidden){root.querySelector('.dance-media')?.pause();root.querySelector('#voiceSample')?.pause();}

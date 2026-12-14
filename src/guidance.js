@@ -11,10 +11,12 @@ export function nextAction(s) {
     case 'bridge': return s.tree!=null&&s.bridge!=null?done:(s.tool||'bridge')==='bridge'?'选一格放小桥。':'选一格种小树。';
     case 'float': return !s.observed?s.prediction==null?'先猜一猜，这一步没有对错。':'点水盆，看看会发生什么。':s.selection.length?done:'选出停在水面的物件。';
     case 'theatre': return s.role==null?'选今天的主角。':s.selection.length===2?'把两幅图连起来，讲给身边的人听。':`选故事的第 ${s.selection.length+1} 个地点。`;
+    case 'ai-pick': return s.selection.length?done:'点一下你选中的答案卡片。';
+    case 'ai-order': return s.selection.length===3?done:`按顺序点第 ${s.selection.length+1} 步。`;
   }
 }
 export function incomplete(s){
-  return (s.task.type==='match' && s.slots.includes(null)) || (s.task.type==='order' && s.selection.length<3) || (s.task.type==='find' && !s.selection.length);
+  return (s.task.type==='match' && s.slots.includes(null)) || ((s.task.type==='order' || s.task.type==='ai-order') && s.selection.length<3) || ((s.task.type==='find' || s.task.type==='ai-pick') && !s.selection.length);
 }
 
 export function chooseAcrossUnits(tasks, units, count){

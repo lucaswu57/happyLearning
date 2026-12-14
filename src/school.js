@@ -1,10 +1,10 @@
 import {btn,title,icon} from './ui.js';
 import {esc,stages,dateKey,stageBooks} from './model.js';
-import {lessons,diagram,subjects,causeKinds} from './lessons.js';
-import {weekRange} from './parent.js';
+import {lessons,diagram,subjects,causeKinds,lessonRead} from './lessons.js';
+import {weekRange, aiReportSection} from './parent.js';
 import {seedJournal} from './journal.js';
 
-export const curriculum=(p,subject='')=>lessons.filter(l=>l.stage===p.stage&&(!subject||l.subject===subject));
+export const curriculum=(p,subject='')=>[...lessons,...(p.aiLessons||[])].filter(l=>l.stage===p.stage&&(!subject||l.subject===subject));
 export const stageSubjects=p=>subjects[p.stage]||[];
 export const schoolState=p=>((p.school??={})[p.stage]??={work:{},history:[],last:null});
 const nextDay=day=>new Date(Date.parse(day+'T12:00:00Z')+86400000).toISOString().slice(0,10);
@@ -123,7 +123,7 @@ export function schoolHome(p,tab,view={}){
   if(tab==='books')body=stageBooks(p).filter(b=>b.units.some(u=>u.ready)).map(b=>`<section><h2>${esc(b.title)}</h2>${b.units.filter(u=>u.ready).map(u=>`<div class="listrow"><span><b>${esc(u.title)}</b><small>教材原文 · 第 ${u.page} 页</small></span>${btn(`extract:${b.id}:${u.id}`,'阅读','book-open')}</div>`).join('')}</section>`).join('')||'<p class="study-empty">尚无已开放的课文。家长可在教材书架导入 PDF 并核对原页。</p>';
   if(tab==='lessons'){
     const shown=curriculum(p,subject);
-    body=chips('schoolsubject',primary?'全部学科':'全部',stageSubjects(p),subject,k=>` ${curriculum(p,k).length}`)+shown.map((l,i)=>`<button class="chapter-row" data-act="lesson:${l.id}"><span class="folio">${String(i+1).padStart(2,'0')}</span><span><small><span class="subject-tag">${esc(l.subject)}</span>${esc(l.topic)} · ${esc(l.goal)}</small><b>${esc(l.title)}</b></span><span class="chapter-state">${st.work[l.id]?.answer==null&&st.work[l.id]?'继续学习':recent(l)?(recent(l).correct?'已掌握 · 查看':'查看记录'):'打开'}</span>${icon('chevron-right')}</button>`).join('');
+    body=chips('schoolsubject',primary?'全部学科':'全部',stageSubjects(p),subject,k=>` ${curriculum(p,k).length}`)+shown.map((l,i)=>`<button class="chapter-row" data-act="lesson:${l.id}"><span class="folio">${String(i+1).padStart(2,'0')}</span><span><small><span class="subject-tag">${esc(l.subject)}</span>${l.ai?'<span class="ai-badge">AI</span>':''}${esc(l.topic)} · ${esc(l.goal)}</small><b>${esc(l.title)}</b></span><span class="chapter-state">${st.work[l.id]?.answer==null&&st.work[l.id]?'继续学习':recent(l)?(recent(l).correct?'已掌握 · 查看':'查看记录'):'打开'}</span>${icon('chevron-right')}</button>`).join('');
   }
   if(tab==='challenge'){
     const c=st.challenge,open=c&&!c.done;
@@ -150,11 +150,11 @@ export function schoolHome(p,tab,view={}){
 }
 export function schoolLesson(p,l){
   const st=schoolState(p),w=st.work[l.id],q=l.questions[w.q],done=w.answer!=null,correct=done&&w.answer===q[2],cause=done&&!correct?causeOf(l,w.q,w.answer):null;
-  return `<div class="school ${p.stage}">${btn('home',stages[p.stage][1],'arrow-left','link')}${title(`${esc(l.subject)} · ${l.topic} / ${l.goal}`,l.title,l.intro)}<div class="study-spread"><section class="experiment"><div class="lab-index">${icon('hand')} 动手观察</div><div id="diagram">${diagram(l,w.n)}</div><label class="lab-control">${l.control}<input type="range" id="modelValue" min="${l.range[0]}" max="${l.range[1]}" value="${w.n}"></label><output id="modelRead">${l.read(w.n)}</output></section><section class="study-question"><small>${w.q?'迁移练习':'随堂题'}</small><h2>${q[0]}</h2><div class="study-options">${q[1].map((s,i)=>btn('schoolpick:'+i,s,w.selection===i?'circle-dot':'circle',w.selection===i?'chosen':'',`aria-pressed="${w.selection===i}" ${done?'disabled':''}`)).join('')}</div>${done?`<div class="study-feedback" role="status" tabindex="-1"><b>${correct?'答对了':'再看一步'}</b><p>${q[3]}</p>${cause?`<p class="cause-note">${icon('lightbulb')} ${cause}：${causeKinds[cause]}</p>`:''}</div><div class="actions">${btn('reviewlesson:'+l.id,'换一道题','rotate-ccw')}${btn('schooltab:plan',p.stage==='primary'?'复习日历':'复习计划','clock')}</div>`:btn('schoolsubmit','确认答案','check','primary',w.selection==null?'disabled':'')}</section></div></div>`;
+  return `<div class="school ${p.stage}">${btn('home',stages[p.stage][1],'arrow-left','link')}${title(`${esc(l.subject)} · ${esc(l.topic)} / ${esc(l.goal)}`,esc(l.title),esc(l.intro))}<div class="study-spread"><section class="experiment"><div class="lab-index">${icon(l.ai?'sparkles':'hand')} ${l.ai?'AI 分步图解':'动手观察'}</div><div id="diagram">${diagram(l,w.n)}</div><label class="lab-control">${esc(l.control)}<input type="range" id="modelValue" min="${l.range[0]}" max="${l.range[1]}" value="${w.n}"></label><output id="modelRead">${esc(lessonRead(l,w.n))}</output></section><section class="study-question"><small>${w.q?'迁移练习':'随堂题'}</small><h2>${esc(q[0])}</h2><div class="study-options">${q[1].map((s,i)=>btn('schoolpick:'+i,esc(s),w.selection===i?'circle-dot':'circle',w.selection===i?'chosen':'',`aria-pressed="${w.selection===i}" ${done?'disabled':''}`)).join('')}</div>${done?`<div class="study-feedback" role="status" tabindex="-1"><b>${correct?'答对了':'再看一步'}</b><p>${esc(q[3])}</p>${cause?`<p class="cause-note">${icon('lightbulb')} ${cause}：${causeKinds[cause]}</p>`:''}</div><div class="actions">${btn('reviewlesson:'+l.id,'换一道题','rotate-ccw')}${btn('schooltab:plan',p.stage==='primary'?'复习日历':'复习计划','clock')}</div>`:btn('schoolsubmit','确认答案','check','primary',w.selection==null?'disabled':'')}</section></div></div>`;
 }
 
 /* ---------- 家长：学段成长手册 ---------- */
-export function schoolReport(p,offset){
+export function schoolReport(p,offset,aiBusy=false){
   const [a,b]=weekRange(p,offset),inside=d=>d>=a&&d<=b,st=schoolState(p),today=dateKey(Date.now(),p.zone);
   const hist=st.history.filter(h=>inside(h.day)&&lessonOf(p,h.lesson));
   const right=hist.filter(h=>h.correct).length;
@@ -166,6 +166,7 @@ export function schoolReport(p,offset){
   return title('成长手册',`${stages[p.stage][0]} · 一周学习记录`,`${a} 至 ${b}`)+
     `<div class="actions">${btn('prevweek','上一周','arrow-left')}${btn('nextweek','下一周','arrow-right','',offset===0?'disabled':'')}</div>`+
     `<section class="sheet"><h2>本周概览</h2><p>学习 ${days} 天 · 作答 ${hist.length} 次 · 答对 ${right} 次${hist.length?`（${Math.round(right/hist.length*100)}%）`:''} · 完成${challengeName(p)} ${challenges} 组</p>${bySubject.map(([s,n,r])=>`<p>${esc(s)}：作答 ${n} 次，答对 ${r} 次</p>`).join('')||'<p>这周还没有作答记录。</p>'}</section>`+
+    aiReportSection(p,a,b,aiBusy)+
     `<section class="sheet"><h2>错因分析</h2>${causes.map(([k,hs])=>`<p><b>${k}</b> · ${hs.length} 次，涉及 ${[...new Set(hs.map(h=>lessonOf(p,h.lesson).title))].map(esc).join('、')}。${causeKinds[k]}</p>`).join('')||'<p>本周没有带归因的错题。</p>'}<small>归因依据孩子当时选择的选项推断，仅供家长参考，不代表整章掌握情况。</small></section>`+
     `<section class="sheet"><h2>待复习</h2>${due.map(l=>`<p>${esc(l.subject)} · ${esc(l.title)}（${esc(l.goal)}）</p>`).join('')||'<p>目前没有到期的复习。</p>'}</section>`+
     seedJournal(p,a,b)+
