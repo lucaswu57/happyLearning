@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+.preview
+tests
+specs
+tools
+scripts
+cloudbuild.yaml
+*.log
+README.md
+LICENSE

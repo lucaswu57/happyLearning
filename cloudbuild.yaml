@@ -1,0 +1,56 @@
+# Google Cloud Build 流水线（适配“用户指定的服务账号 / User-specified Service Account”）
+#
+# 文档依据：
+# https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts
+#
+# 使用方式：
+# 1. 通过 Cloud Build 触发器（推荐）：在控制台触发器设置中选择你创建的用户指定服务账号，
+#    并确保该账号拥有 roles/logging.logWriter、roles/artifactregistry.writer、
+#    roles/run.developer 与 roles/iam.serviceAccountUser（针对 Cloud Run 运行时账号）。
+#    （注：触发器运行时会自动使用触发器绑定的服务账号，忽略 YAML 中的 serviceAccount 字段）
+# 2. 手动提交构建（Cloud Shell / 本机 gcloud）：
+#    gcloud builds submit --config=cloudbuild.yaml \
+#      --service-account="projects/$PROJECT_ID/serviceAccounts/happy-learning-builder@$PROJECT_ID.iam.gserviceaccount.com"
+
+substitutions:
+  _REGION: asia-east1
+  _AR_REPO: happy-learning
+  _SERVICE: little-discovery-garden
+  _IMAGE_TAG: latest
+
+options:
+  # 使用用户指定的服务账号时，Cloud Build 要求显式声明日志存储方式：
+  # CLOUD_LOGGING_ONLY 将构建日志直接写入 Cloud Logging（需授予 roles/logging.logWriter），
+  # 无需额外创建和管理自定义 GCS logsBucket。
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: build-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE}:${_IMAGE_TAG}
+      - .
+
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE}:${_IMAGE_TAG}
+
+  - id: deploy-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE}:${_IMAGE_TAG}
+      - --region=${_REGION}
+      - --platform=managed
+      - --port=8080
+      - --allow-unauthenticated
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE}:${_IMAGE_TAG}

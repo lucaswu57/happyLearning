@@ -13,6 +13,7 @@ const unitTests = [
   "tests/dance-poses.mjs",
   "tests/lessons-data.mjs",
   "tests/ai.mjs",
+  "tests/server.mjs",
 ];
 
 const e2eTests = [

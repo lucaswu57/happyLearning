@@ -54,11 +54,45 @@ npm run dev
 
 配置完成后，可在「家长空间 → 教材书架」上传 PDF 或直接粘贴一段教材文本，点击「用 DeepSeek AI 生成互动关卡 / 交互微课」，并在「成长手册」一键生成本周 AI 成长诊断。
 
-### 生产构建与预览
+### 生产构建与本地运行生产服务
 ```bash
 npm run build
-npm run preview
+npm start
 ```
+生产服务由零依赖的 [`server.mjs`](./server.mjs) 启动，默认监听 `0.0.0.0:8080`（遵循 `PORT` 环境变量），提供静态资源托管、音频/视频 Range 分片播放、`/healthz` 健康检查与 `/api/ai/*` DeepSeek 代理。
+
+### 部署到 Google Cloud Run
+
+项目已内置多阶段构建 [`Dockerfile`](./Dockerfile) 与 [`.dockerignore`](./.dockerignore)，开箱即用支持以下两种方式部署到 Cloud Run：
+
+1. **方式一：Google Cloud 控制台直连 GitHub（免装本地 CLI，推荐）**
+   - 打开 [Google Cloud Run 控制台](https://console.cloud.google.com/run) → 点击 **部署容器 → 服务**；
+   - 选择 **从代码库持续部署** → 关联 GitHub 仓库 `lucaswu57/happyLearning`，分支选 `main`，构建类型选 **Dockerfile**；
+   - 身份验证选择 **允许未经身份验证的调用**，容器端口保持 `8080`；
+   - （可选）在「变量和密钥」中添加 `DEEPSEEK_API_KEY`（也可以不设，留给家长在页面内自行填写），点击 **创建** 即可自动构建并获得公网 HTTPS 地址。
+
+2. **方式二：使用 Cloud Build 用户指定服务账号（推荐生产与持续部署）**
+   仓库已按 [Google Cloud Build 用户指定服务账号文档](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts) 配置好 [`cloudbuild.yaml`](./cloudbuild.yaml)（使用 `options.logging: CLOUD_LOGGING_ONLY`）与一键权限初始化脚本 [`scripts/setup-cloudbuild-sa.sh`](./scripts/setup-cloudbuild-sa.sh)：
+   ```bash
+   # 在 Google Cloud Shell 中执行：创建专用构建服务账号并授予最小权限 IAM 角色
+   chmod +x scripts/setup-cloudbuild-sa.sh
+   PROJECT_ID=你的项目ID REGION=asia-east1 ./scripts/setup-cloudbuild-sa.sh
+
+   # 使用该用户指定服务账号提交构建并部署到 Cloud Run
+   gcloud builds submit --config=cloudbuild.yaml \
+     --service-account="projects/$PROJECT_ID/serviceAccounts/happy-learning-builder@$PROJECT_ID.iam.gserviceaccount.com"
+   ```
+   > 如在 Cloud Build 控制台配置 GitHub 触发器，构建配置选 **Cloud Build 配置文件（`cloudbuild.yaml`）**，并在触发器界面直接绑定刚创建的 `happy-learning-builder` 服务账号即可。
+
+3. **方式三：快速源码部署（单命令）**
+   ```bash
+   gcloud run deploy little-discovery-garden \
+     --source . \
+     --region asia-east1 \
+     --allow-unauthenticated \
+     --set-env-vars DEEPSEEK_API_KEY=你的DeepSeek密钥
+   ```
+   > 若希望不配置全局密钥、由家长在前端页面自行填写，去掉 `--set-env-vars ...` 这一行即可。
 
 ---
 
