@@ -4,6 +4,7 @@ export const stages = {
   garden: ["幼儿园", "启蒙花园", "在故事和游戏里，发现小小的知识。", "sprout"],
   primary: ["小学", "探索手册", "背上小书包，踏上知识探索之旅。", "backpack"],
   junior: ["初中", "学习工作台", "整理线索，建立自己的知识地图。", "telescope"],
+  senior: ["高中", "深度研习台", "多模态建模与本质推演，构建系统思维。", "sparkles"],
 };
 export const modes = { match: "送一送", find: "找一找", order: "排一排", puzzle: "拼一拼", pattern: "接着铺", chime: "听声小站", "ai-pick": "AI 找一找", "ai-order": "AI 排一排" };
 export const names = {

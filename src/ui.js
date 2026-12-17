@@ -33,11 +33,12 @@ export const nav = (v) =>
     ["home", "map", "花园地图"],
     ["stories", "book-open", "故事屋"],
     ["games", "gamepad-2", "游戏屋"],
+    ["studio", "sparkles", "AI 发现工坊"],
   ]
     .map(([id, i, t]) => btn("go:" + id, t, i, v === id ? "selected" : ""))
     .join("")}</nav>`;
 export function home(p, proceed, bookmark) {
-  return `${title("MY DISCOVERY GARDEN &nbsp; / &nbsp; 花园地图", `${esc(p.nick)}，来花园玩吧！`)}<div class="gardenmap"><div class="scene">${pictures.garden}</div><div class="footstep">${cap(p.avatar || "footprints", "今天的小脚印")}<h2>${p.last ? esc(bookmark || "上次玩到这里") : !p.demo ? "我的第一颗种子" : proceed ? "今天的教材活动" : "花园野餐日"}</h2>${btn(p.last ? "resume" : !p.demo ? "demo" : proceed ? "start:" + proceed : "games", p.last ? "接着上次" : "出发吧", "arrow-right", "primary")}</div></div><div class="menu-grid">${tile("stories", "book-open", "故事屋", "翻开故事，听一听")}${tile("games", "gamepad-2", "游戏屋", "动动小手，玩一局", "red")}${tile("music", "volume-2", "儿歌律动", "跟着音乐唱唱跳跳", "blue")}${tile("practice", "pencil", "试一试", p.assigned ? "有一份章节练习" : "看看今天的小任务", "yellow")}${tile("reviews", "rotate-ccw", "再玩一回", "换个场景，再来试试", "blue")}${tile("stickers", "flower", "贴纸花园", "用种子换一张贴纸", "yellow")}${tile("footprints", "footprints", "我的脚印", "看看来过花园的日子")}</div>`;
+  return `${title("MY DISCOVERY GARDEN &nbsp; / &nbsp; 花园地图", `${esc(p.nick)}，来花园玩吧！`)}<div class="gardenmap"><div class="scene">${pictures.garden}</div><div class="footstep">${cap(p.avatar || "footprints", "今天的小脚印")}<h2>${p.last ? esc(bookmark || "上次玩到这里") : !p.demo ? "我的第一颗种子" : proceed ? "今天的教材活动" : "花园野餐日"}</h2>${btn(p.last ? "resume" : !p.demo ? "demo" : proceed ? "start:" + proceed : "games", p.last ? "接着上次" : "出发吧", "arrow-right", "primary")}</div></div><div class="menu-grid">${tile("studio", "sparkles", "AI 发现工坊", "动画、图解与 3D 直观探索", "green")}${tile("stories", "book-open", "故事屋", "翻开故事，听一听")}${tile("games", "gamepad-2", "游戏屋", "动动小手，玩一局", "red")}${tile("music", "volume-2", "儿歌律动", "跟着音乐唱唱跳跳", "blue")}${tile("practice", "pencil", "试一试", p.assigned ? "有一份章节练习" : "看看今天的小任务", "yellow")}${tile("reviews", "rotate-ccw", "再玩一回", "换个场景，再来试试", "blue")}${tile("analytics", "notebook", "学习分析", "看看哪些知识真懂了", "blue")}${tile("stickers", "flower", "贴纸花园", "用种子换一张贴纸", "yellow")}${tile("footprints", "footprints", "我的脚印", "看看来过花园的日子")}</div>`;
 }
 export function preview(stage) {
   const primary = stage === "primary";

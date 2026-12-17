@@ -65,14 +65,38 @@ import {diagram, lessonRead} from './lessons.js';
 import {
   AI_PRESETS,
   DEMO_TEXTBOOKS,
+  SAMPLE_MULTIMODAL_PACKS,
   loadAiConfig,
   saveAiConfig,
   getServerAiStatus,
+  hasLocalAiKey,
   testAiConnection,
   generateGardenUnit,
   generateSchoolLesson,
   generateWeeklyDiagnosis,
+  decomposeTextbook,
+  generatePointQuestions,
+  evaluateFeynmanExplanation,
+  askAiTutor,
 } from './ai.js';
+import {
+  renderStudioHome,
+  renderKnowledgePointView,
+  renderStudioQuizView,
+} from './studio.js';
+import {
+  mountMultimodal3D,
+  downloadDiagramPng,
+  lessonToKnowledgePoint,
+} from './multimodal.js';
+import {
+  studioState,
+  stageKnowledgePoints,
+  analyzeKnowledgePoint,
+  buildStageAnalytics,
+  exportAnalyticsMarkdown,
+} from './mastery.js';
+import { renderAnalyticsDashboard } from './analytics.js';
 
 const root = document.querySelector("#app");
 let p = JSON.parse(localStorage.getItem(key) || "null");
@@ -104,13 +128,99 @@ let offer=null, moving=null, journalDay='', shelfFilter='all';
 let pageEdits=null;
 let songId='star',voiceBook='crow-water',voicePage=0,sampleURL='';
 let aiBusy=false, aiServer={available:false,serverConfigured:false}, aiTest={busy:false,result:''};
+let studioBusy=false, studioPdfPreview=null, studioDraftTitle='', studioDraftText='', studioDraftSubject='';
+let activeKpId=null, studioQuiz=null, anSubject='';
+let mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:'',tutorHistory:[],tutorBusy:false};
+let kpQuizGenBusy=false, kpFeynmanBusy=false;
+let cleanup3D=null, mmAnimTimer=null;
+function stopStudioTimers(){
+  if(cleanup3D){cleanup3D();cleanup3D=null;}
+  if(mmAnimTimer){clearInterval(mmAnimTimer);mmAnimTimer=null;}
+  mmState.animPlaying=false;
+}
+function findKp(kpId){
+  if(!p||!kpId)return null;
+  const st=studioState(p);
+  const direct=st.points.find(x=>x.id===kpId);
+  if(direct)return direct;
+  if(kpId.startsWith('lesson-kp-')){
+    const lid=kpId.slice('lesson-kp-'.length);
+    const l=curriculum(p).find(x=>x.id===lid);
+    if(l)return lessonToKnowledgePoint(l);
+  }
+  return null;
+}
+function ensureKpInStudio(kpId){
+  const st=studioState(p);
+  const existing=st.points.find(x=>x.id===kpId);
+  if(existing)return existing;
+  const converted=findKp(kpId);
+  if(converted){st.points.unshift(converted);save();return converted;}
+  return null;
+}
+function startStudioQuizForKp(kp, focus='balanced'){
+  const pool=[...(kp.questions||[])];
+  if(!pool.length)throw Error('该知识点暂无题目，请先点击「AI 生成检验题」。');
+  let ordered=pool;
+  if(focus==='transfer')ordered=[...pool.filter(q=>q.dimension==='应用迁移'),...pool.filter(q=>q.dimension!=='应用迁移')];
+  else if(focus==='trap'||focus==='verify')ordered=[...pool.filter(q=>q.dimension!=='概念理解'),...pool.filter(q=>q.dimension==='概念理解')];
+  studioQuiz={
+    kpId:kp.id,
+    title:`${kp.subject} · ${kp.title}`,
+    items:ordered.slice(0,5),
+    step:0,
+    selection:null,
+    confidence:'unsure',
+    hintShown:false,
+    startedAt:Date.now(),
+    results:[],
+    done:false,
+  };
+  go('studioquiz');
+}
+function offlineFeynmanCheck(kp, explanation){
+  const stopWords=new Set(['这个','那个','一个','因为','所以','就是','可以','以及','通过','我们','如果','但是','而且','没有','关于','什么','如何','核心','原理','条件','结论','案例','易错']);
+  const nodeTerms=(kp.diagram?.nodes||[]).map(n=>({label:n.label,keys:(n.label+' '+n.detail).match(/[\u4e00-\u9fa5]{2,4}|[A-Za-z0-9]+/g)||[]}));
+  const coreBigrams=[];
+  const srcText=[kp.title,kp.summary,kp.keyFormula].join(' ');
+  for(const seg of srcText.match(/[\u4e00-\u9fa5]{2,}/g)||[]){
+    for(let i=0;i<=seg.length-2;i++){
+      const bi=seg.slice(i,i+2);
+      if(!stopWords.has(bi))coreBigrams.push(bi);
+    }
+  }
+  const uniqBi=[...new Set(coreBigrams)];
+  const matchedBi=uniqBi.filter(b=>explanation.includes(b));
+  const matchedNodes=nodeTerms.filter(n=>n.keys.some(k=>k.length>=2&&!stopWords.has(k)&&explanation.includes(k)));
+  const missingNodes=nodeTerms.filter(n=>!matchedNodes.includes(n));
+  const coverage=Math.min(1,(matchedBi.length/Math.max(4,Math.min(10,uniqBi.length*0.45)))*0.65+(matchedNodes.length/Math.max(1,Math.min(3,nodeTerms.length)))*0.35);
+  const lenFactor=Math.min(1,explanation.length/24);
+  const score=Math.max(42,Math.min(96,Math.round(35+coverage*52+lenFactor*11)));
+  const verdict=score>=80?'真懂了':score>=62?'基本理解':'有概念漏洞';
+  return {
+    score,
+    verdict,
+    grasped:matchedNodes.length?matchedNodes.slice(0,3).map(n=>`准确涵盖了「${n.label}」相关要点`):['能用自己的语言尝试复述核心概念'],
+    missing:score>=85?[]:missingNodes.slice(0,2).map(n=>`可再补充说明「${n.label}」`),
+    feedback:score>=80?'（离线语义校验 · 配置 DeepSeek 可获深度逻辑批改）你的讲解逻辑清晰、覆盖了关键因果，已达到费曼自述高分标准！':'（离线语义校验 · 配置 DeepSeek 可获深度逻辑批改）你已经抓住了部分要点，试着结合核心条件与一个反例把因果讲得更完整！',
+    model:'离线语义检验',
+    day:dateKey(Date.now(),p.zone),
+  };
+}
+function offlineTutorReply(kp, q){
+  if(/坑|错|易错/.test(q))return {answer:`这个知识点最常见的避坑点：${(kp.pitfalls||[]).join('；')||'注意不要混淆概念前提条件。'}`,followUp:'你能自己编一道容易踩坑的小题吗？',model:'离线知识点助教'};
+  if(/例|生活/.test(q))return {answer:`生活类比：${kp.analogy||kp.summary}`,followUp:'你在生活中还见过哪些类似的例子？',model:'离线知识点助教'};
+  return {answer:`核心本质：${kp.summary}${kp.keyFormula?` 关键规律：${kp.keyFormula}。`:''}（配置 DeepSeek API Key 后可支持无限自由追问与分步推导。）`,followUp:'用一句话复述刚才最核心的因果关系试试看？',model:'离线知识点助教'};
+}
 const voiceKey=()=>voiceBook+'/'+(voicePage+1);
 function tell(s,restart=false){window.speechSynthesis?.cancel();return readPage(p,s,{restart,status:t=>{const label=root.querySelector('#voiceStatus');if(label)label.textContent=t;}});}
 let schoolTab='lessons', lessonId=null, subjectFilter='', causeFilter='';
 function adoptChild(next){
+  stopStudioTimers();
   p=next;active=result=draft=pageEdits=null; adult=paused=false;
   bookId=builtIn.id;unitId=null;week=0;filter=statusFilter=unitFilter='';
   schoolTab='lessons';lessonId=null;subjectFilter=causeFilter='';shelfFilter='all';
+  activeKpId=null;studioQuiz=null;anSubject='';studioPdfPreview=null;
   go(p?'home':'entry');
 }
 function lastBookmark(){
@@ -194,6 +304,7 @@ function go(dest) {
   if(dest!=='footprints') journalDay='';
   if(!['source','unit'].includes(dest)) pageEdits=null;
   stopChime();
+  if (dest !== "kpview") stopStudioTimers();
   if (page === "picture" && dest !== "picture")
     import("./picture-player.jsx").then((player) => player.pausePictureAnimation());
   if (dest !== "picture") stopVoice();
@@ -201,7 +312,7 @@ function go(dest) {
   if (
     p &&
     p.stage !== "garden" &&
-    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai"].includes(dest)
+    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai", "kpview", "studioquiz", "analytics", "studio"].includes(dest)
   )
     dest = "home";
   if (parents.includes(dest) && !adult) dest = "gate";
@@ -211,10 +322,10 @@ function go(dest) {
   }
   message = "";
   page = dest;
-  if (dest === "ai") {
-    getServerAiStatus(true).then((s) => {
+  if (dest === "ai" || dest === "studio" || (dest === "home" && schoolTab === "studio")) {
+    getServerAiStatus(dest === "ai").then((s) => {
       aiServer = s;
-      if (page === "ai") draw();
+      if (page === dest) draw();
     });
   }
   draw();
@@ -405,7 +516,43 @@ function content() {
     case "home":
       return p.stage === "garden"
         ? home(p, tasks().find((t) => t.book !== builtIn.id)?.id,lastBookmark())
-        : schoolHome(p,schoolTab,{subject:subjectFilter,cause:causeFilter});
+        : schoolHome(p,schoolTab,{
+            subject:subjectFilter,
+            cause:causeFilter,
+            anSubject,
+            aiBusy,
+            studioUi:{
+              busy:studioBusy,
+              aiServerConfigured:aiServer.serverConfigured,
+              pdfPreview:studioPdfPreview,
+              draftTitle:studioDraftTitle,
+              draftText:studioDraftText,
+              draftSubject:studioDraftSubject,
+            },
+          });
+    case "studio":
+      return renderStudioHome(p,{
+        standalone:true,
+        busy:studioBusy,
+        aiServerConfigured:aiServer.serverConfigured,
+        pdfPreview:studioPdfPreview,
+        draftTitle:studioDraftTitle,
+        draftText:studioDraftText,
+        draftSubject:studioDraftSubject,
+      });
+    case "kpview":{
+      const kp=findKp(activeKpId);
+      if(!kp)return title("AI 教材工坊","找不到该知识点")+btn(p.stage==='garden'?'studio':'schooltab:studio','返回工坊','arrow-left');
+      const st=studioState(p);
+      const rep=analyzeKnowledgePoint(kp,st.attempts,st.feynman[kp.id]||[],dateKey(Date.now(),p.zone));
+      return renderKnowledgePointView(p,kp,rep,{mm:mmState,quizGenBusy:kpQuizGenBusy,feynmanBusy:kpFeynmanBusy});
+    }
+    case "studioquiz":
+      return renderStudioQuizView(p,studioQuiz);
+    case "analytics":{
+      const analytics=buildStageAnalytics(p,stageKnowledgePoints(p),p.stage==='garden'?[]:curriculum(p),dateKey(Date.now(),p.zone));
+      return renderAnalyticsDashboard(p,analytics,{subjectFilter:anSubject,aiBusy,standalone:true});
+    }
     case "lesson":return schoolLesson(p,curriculum(p).find(l=>l.id===lessonId));
     case "challenge":return challengePage(p);
     case "family":return familyPage(p);
@@ -478,6 +625,7 @@ function content() {
 }
 function draw() {
   if(sampleURL){URL.revokeObjectURL(sampleURL);sampleURL='';}
+  if(cleanup3D){cleanup3D();cleanup3D=null;}
   document.body.dataset.motion = p?.settings.motion === false ? "off" : "on";
   const isParent = parents.includes(page);
   root.innerHTML =
@@ -489,6 +637,13 @@ function draw() {
         : `<main class="wrap ${["play", "gate", "settings", "unit", "remove"].includes(page) ? "narrow" : ""}">${isParent ? `<div class="actions">${btn("home", "返回儿童模式", "arrow-left", "link")}${page === "parent" ? "" : btn("parent", "家长空间", "lock-keyhole", "link")}</div>` : p.stage === "garden" && !["play", "picture", "gate", "done"].includes(page) ? nav(page) : page === "gate" ? btn("home", "返回首页", "arrow-left", "link") : ""}${content()}</main>`) +
     `<footer>${icon("sprout")} 小小发现园</footer>`;
   if(page==='dance')bindDance(root,songById(songId),p);
+  if(page==='kpview' && mmState.mode==='3d'){
+    const kp=findKp(activeKpId);
+    if(kp){
+      const reduced=p?.settings.motion===false || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cleanup3D=mountMultimodal3D(root,kp,reduced);
+    }
+  }
   if(page==='voices'){
     const sample=root.querySelector('#voiceSample');sample.playbackRate=p.settings.storyPace==='slow'?.88:1;
     if(p.voices?.includes(voiceKey()))voiceFile('get',p.id+'/'+voiceKey()).then(blob=>{if(blob&&sample.isConnected){sampleURL=URL.createObjectURL(blob);sample.src=sampleURL;}}).catch(showError);
@@ -537,6 +692,251 @@ async function act(action) {
   if(cmd==='child' && adult && page==='family'){
     const next=siblings(p).find(c=>c.id===id);
     if(next){switchChild(p,next);adoptChild(next);}return;
+  }
+  if(cmd==='studio'||cmd==='analytics'){go(cmd);return;}
+  if(cmd==='studiosample'){
+    const pack=SAMPLE_MULTIMODAL_PACKS[p.stage]||SAMPLE_MULTIMODAL_PACKS.primary;
+    const st=studioState(p);
+    let added=0;
+    for(const kp of pack.knowledgePoints){
+      if(!st.points.some(x=>x.id===kp.id)){st.points.unshift(structuredClone(kp));added++;}
+    }
+    save();
+    activeKpId=pack.knowledgePoints[0].id;
+    mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:pack.knowledgePoints[0].diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+    message=added?`已加载「${pack.packTitle}」（含动态动画、概念图解、3D 模型与多维真掌握题）！`:`已为你打开示范知识点「${pack.knowledgePoints[0].title}」。`;
+    go('kpview');
+    return;
+  }
+  if(cmd==='studiofilldemo'){
+    const demo=DEMO_TEXTBOOKS[p.stage]||DEMO_TEXTBOOKS.primary;
+    studioDraftTitle=demo.title; studioDraftText=demo.text;
+    const form=root.querySelector('#studioDecompose');
+    if(form){form.elements.title.value=demo.title;form.elements.text.value=demo.text;form.elements.text.focus();}
+    return;
+  }
+  if(cmd==='studioopenkp'){
+    const kp=findKp(id);
+    if(!kp)return;
+    activeKpId=kp.id;
+    mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:kp.diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+    go('kpview');
+    return;
+  }
+  if(cmd==='lessonmm'){
+    const kp=ensureKpInStudio('lesson-kp-'+id);
+    if(!kp)return;
+    activeKpId=kp.id;
+    mmState={mode:'3d',animStep:0,animPlaying:false,selectedNodeId:kp.diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+    go('kpview');
+    return;
+  }
+  if(cmd==='studiodelkp'){
+    const st=studioState(p);
+    st.points=st.points.filter(x=>x.id!==id);
+    save(); message='已从知识点库移除。'; draw(); return;
+  }
+  if(cmd==='studioquizkp'){
+    const [kpId, focus='balanced']=args;
+    const kp=ensureKpInStudio(kpId);
+    if(!kp)return;
+    startStudioQuizForKp(kp, focus);
+    return;
+  }
+  if(cmd==='studioverify'){
+    const kps=stageKnowledgePoints(p);
+    const st=studioState(p);
+    const items=[];
+    for(const kp of kps){
+      const rep=analyzeKnowledgePoint(kp,st.attempts,st.feynman[kp.id]||[]);
+      if(rep.status==='伪掌握预警'||rep.status==='薄弱待突破'||rep.status==='初步掌握'||items.length<3){
+        for(const q of (kp.questions||[]).slice(0,2))items.push({...q,kpId:kp.id});
+      }
+    }
+    if(!items.length){message='请先在 AI 教材工坊加载示范包或拆解教材知识点。';draw();return;}
+    studioQuiz={
+      kpId:null,
+      title:'真实掌握防伪综合复测',
+      items:items.slice(0,6),
+      step:0,
+      selection:null,
+      confidence:'unsure',
+      hintShown:false,
+      startedAt:Date.now(),
+      results:[],
+      done:false,
+    };
+    go('studioquiz');
+    return;
+  }
+  if(cmd==='studiogenq'){
+    const [kpId, focus='balanced']=args;
+    if(kpQuizGenBusy)return;
+    const kp=ensureKpInStudio(kpId);
+    if(!kp)return;
+    kpQuizGenBusy=true; message='DeepSeek 正在按本知识点生成多维变式检验题…'; draw();
+    try{
+      const res=await generatePointQuestions({kp,count:3,focus});
+      kp.questions=[...res.questions,...(kp.questions||[])].slice(0,15);
+      save();
+      message=`DeepSeek（${res.model}）已生成 ${res.questions.length} 道全新专项检验题！`;
+      if(page==='studioquiz')startStudioQuizForKp(kp,focus);
+    }catch(err){
+      message=String(err.message||err);
+    }finally{kpQuizGenBusy=false;draw();}
+    return;
+  }
+  if(cmd==='mmmode' && page==='kpview'){
+    stopStudioTimers();
+    mmState.mode=id;
+    draw();return;
+  }
+  if(cmd==='mmanimstep' && page==='kpview'){
+    mmState.animStep=Number(id)||0;
+    draw();return;
+  }
+  if((cmd==='mmanimprev'||cmd==='mmanimnext') && page==='kpview'){
+    const kp=findKp(activeKpId), len=kp?.animation?.steps?.length||1;
+    mmState.animStep=Math.max(0,Math.min(len-1,mmState.animStep+(cmd==='mmanimnext'?1:-1)));
+    draw();return;
+  }
+  if(cmd==='mmanimtoggle' && page==='kpview'){
+    const kp=findKp(activeKpId), len=kp?.animation?.steps?.length||1;
+    if(mmState.animPlaying){
+      if(mmAnimTimer){clearInterval(mmAnimTimer);mmAnimTimer=null;}
+      mmState.animPlaying=false;draw();return;
+    }
+    mmState.animPlaying=true;draw();
+    mmAnimTimer=setInterval(()=>{
+      if(page!=='kpview'||mmState.mode!=='animation'){stopStudioTimers();return;}
+      mmState.animStep=(mmState.animStep+1)%len;
+      draw();
+    },2600);
+    return;
+  }
+  if(cmd==='mmnode' && page==='kpview'){
+    mmState.selectedNodeId=id;
+    draw();return;
+  }
+  if(cmd==='mmdiagexport' && page==='kpview'){
+    const kp=findKp(activeKpId);
+    downloadDiagramPng(root.querySelector('#mmDiagramSvg'),`${kp?.title||'knowledge-diagram'}.png`);
+    message='正在导出高清知识图解 PNG…';draw();return;
+  }
+  if((cmd==='mmspeak'||cmd==='mmspeakall') && page==='kpview'){
+    const kp=findKp(activeKpId);
+    if(!kp)return;
+    if(cmd==='mmspeakall'){
+      speak(`${kp.title}。${kp.summary} 生活类比：${kp.analogy}`);
+    }else if(mmState.mode==='diagram'){
+      const node=kp.diagram?.nodes?.find(n=>n.id===mmState.selectedNodeId)||kp.diagram?.nodes?.[0];
+      if(node)speak(`${node.role}，${node.label}：${node.detail}`);
+    }else{
+      const step=kp.animation?.steps?.[mmState.animStep];
+      if(step)speak(`${step.title}。${step.caption}`);
+    }
+    return;
+  }
+  if(cmd==='mmquickask' && page==='kpview'){
+    const kp=findKp(activeKpId);
+    if(!kp||mmState.tutorBusy)return;
+    mmState.tutorBusy=true;draw();
+    try{
+      const reply=(aiServer.serverConfigured||hasLocalAiKey(loadAiConfig()))
+        ? await askAiTutor({kp,question:id})
+        : offlineTutorReply(kp,id);
+      mmState.tutorHistory=[{q:id,...reply},...mmState.tutorHistory].slice(0,8);
+    }catch(err){
+      const fb=offlineTutorReply(kp,id);
+      mmState.tutorHistory=[{q:id,answer:`${fb.answer}（DeepSeek 调用失败：${err.message}）`,followUp:fb.followUp},...mmState.tutorHistory].slice(0,8);
+    }finally{mmState.tutorBusy=false;draw();}
+    return;
+  }
+  if(page==='studioquiz' && studioQuiz){
+    if(cmd==='sqpick' && !studioQuiz.results[studioQuiz.step]){studioQuiz.selection=Number(id);draw();return;}
+    if(cmd==='sqconf' && !studioQuiz.results[studioQuiz.step]){studioQuiz.confidence=id;draw();return;}
+    if(cmd==='sqhint' && !studioQuiz.results[studioQuiz.step]){studioQuiz.hintShown=true;draw();return;}
+    if(cmd==='sqsubmit' && !studioQuiz.results[studioQuiz.step] && studioQuiz.selection!=null){
+      const q=studioQuiz.items[studioQuiz.step];
+      const correct=studioQuiz.selection===q.correctIndex;
+      const durationMs=Math.max(400,Date.now()-(studioQuiz.startedAt||Date.now()));
+      const cause=correct?null:(q.causes?.[studioQuiz.selection]||'概念混淆');
+      const day=dateKey(Date.now(),p.zone);
+      const entry={
+        id:randomId(),
+        kpId:q.kpId||studioQuiz.kpId,
+        kpTitle:studioQuiz.title,
+        stage:p.stage,
+        subject:findKp(q.kpId||studioQuiz.kpId)?.subject||'综合',
+        dimension:q.dimension,
+        correct,
+        answer:studioQuiz.selection,
+        confidence:studioQuiz.confidence||'unsure',
+        durationMs,
+        usedHint:Boolean(studioQuiz.hintShown),
+        cause,
+        day,
+        ts:Date.now(),
+      };
+      studioState(p).attempts.push(entry);
+      studioQuiz.results[studioQuiz.step]=entry;
+      p.records.push({day,title:`AI 自测 · ${studioQuiz.title}`,kind:'quiz',stage:p.stage,help:entry.usedHint?'提示后完成':'独立完成',answers:[]});
+      save();draw();root.querySelector('.study-feedback')?.focus();return;
+    }
+    if(cmd==='sqnext' && studioQuiz.results[studioQuiz.step]){
+      if(studioQuiz.step+1<studioQuiz.items.length){
+        studioQuiz.step++;
+        studioQuiz.selection=null;
+        studioQuiz.confidence='unsure';
+        studioQuiz.hintShown=false;
+        studioQuiz.startedAt=Date.now();
+      }else{
+        studioQuiz.done=true;
+      }
+      draw();window.scrollTo(0,0);return;
+    }
+  }
+  if(cmd==='ansubject'){
+    anSubject=id==='all'?'':id;
+    draw();return;
+  }
+  if(cmd==='anexportmd'){
+    const analytics=buildStageAnalytics(p,stageKnowledgePoints(p),p.stage==='garden'?[]:curriculum(p),dateKey(Date.now(),p.zone));
+    const md=exportAnalyticsMarkdown(p,analytics);
+    const blob=new Blob([md],{type:'text/markdown;charset=utf-8'});
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=u;a.download=`${p.nick}-学情分析-${analytics.today}.md`;a.click();
+    setTimeout(()=>URL.revokeObjectURL(u),1000);
+    message='已导出详细学情分析报告（Markdown）。';draw();return;
+  }
+  if(cmd==='anairun'){
+    if(aiBusy)return;
+    const analytics=buildStageAnalytics(p,stageKnowledgePoints(p),p.stage==='garden'?[]:curriculum(p),dateKey(Date.now(),p.zone));
+    aiBusy=true;message='DeepSeek 正在综合五维掌握度、伪掌握预警与错因分布生成深度诊断…';draw();
+    try{
+      const diag=await generateWeeklyDiagnosis({
+        nick:p.nick,
+        stage:p.stage,
+        range:[analytics.trend14[0]?.day||analytics.today,analytics.today],
+        summary:{
+          rawAccuracy:analytics.rawAccuracy,
+          trueMasteryAvg:analytics.trueMasteryAvg,
+          verifiedKps:analytics.verifiedCount,
+          pseudoMasteryAlerts:analytics.kpReports.filter(r=>r.status==='伪掌握预警').map(r=>({title:r.title,flags:r.pseudoMasteryFlags})),
+          weakKps:analytics.kpReports.filter(r=>r.status==='薄弱待突破').map(r=>r.title),
+          radar:analytics.radar,
+          errorCauses:analytics.causeCounts.filter(c=>c.count>0),
+        },
+      });
+      p.aiReports??={};
+      p.aiReports[`${p.stage}/analytics`]=diag;
+      save();
+      message=`DeepSeek（${diag.model}）深度学情诊断已生成！`;
+    }catch(err){
+      message=String(err.message||err);
+    }finally{aiBusy=false;draw();}
+    return;
   }
   if(cmd==='aidemo' && adult && page==='shelf'){
     const demo=DEMO_TEXTBOOKS[p.stage]||DEMO_TEXTBOOKS.garden;
@@ -1123,6 +1523,77 @@ async function submit(form) {
       save();
       go("home");
       break;
+    case "studioDecompose": {
+      if (studioBusy) return;
+      const t = field("title"), txt = field("text"), sub = field("subject");
+      if (!t || txt.length < 10) throw Error("请填写教材标题与至少 10 字正文内容。");
+      studioDraftTitle = t; studioDraftText = txt; studioDraftSubject = sub;
+      if (!aiServer.serverConfigured && !hasLocalAiKey(loadAiConfig())) {
+        throw Error("尚未配置 DeepSeek API Key。可点上方「一键加载示范包」直接体验多模态效果，或在「家长空间 → AI 引擎」填入 DeepSeek 密钥后实时拆解任意教材。");
+      }
+      studioBusy = true;
+      message = "DeepSeek 正在拆解知识点并生成动画、图解、3D 模型与检验题（约 10-25 秒）…";
+      draw();
+      try {
+        const res = await decomposeTextbook({ title: t, text: txt, stage: p.stage, subject: sub });
+        const st = studioState(p);
+        st.packs.unshift({ id: randomId(), title: res.packTitle, overview: res.overview, stage: p.stage, createdAt: new Date().toISOString() });
+        for (const kp of res.knowledgePoints.slice().reverse()) st.points.unshift(kp);
+        studioDraftTitle = ""; studioDraftText = ""; studioPdfPreview = null;
+        save();
+        activeKpId = res.knowledgePoints[0].id;
+        mmState = { mode: "animation", animStep: 0, animPlaying: false, selectedNodeId: res.knowledgePoints[0].diagram?.nodes?.[0]?.id || "", tutorHistory: [], tutorBusy: false };
+        message = `DeepSeek（${res.model}）已成功拆解出 ${res.knowledgePoints.length} 个多模态知识点！`;
+        go("kpview");
+      } finally {
+        studioBusy = false;
+        if (page !== "kpview") draw();
+      }
+      break;
+    }
+    case "mmTutorForm": {
+      const kp = findKp(activeKpId);
+      const q = field("question");
+      if (!kp || !q || mmState.tutorBusy) return;
+      mmState.tutorBusy = true;
+      draw();
+      try {
+        const reply = (aiServer.serverConfigured || hasLocalAiKey(loadAiConfig()))
+          ? await askAiTutor({ kp, question: q })
+          : offlineTutorReply(kp, q);
+        mmState.tutorHistory = [{ q, ...reply }, ...mmState.tutorHistory].slice(0, 8);
+      } catch (err) {
+        const fb = offlineTutorReply(kp, q);
+        mmState.tutorHistory = [{ q, answer: `${fb.answer}（DeepSeek 失败：${err.message}）`, followUp: fb.followUp }, ...mmState.tutorHistory].slice(0, 8);
+      } finally {
+        mmState.tutorBusy = false;
+        draw();
+      }
+      break;
+    }
+    case "feynmanForm": {
+      const kpId = form.dataset.kp || activeKpId;
+      const kp = ensureKpInStudio(kpId);
+      const explanation = field("explanation");
+      if (!kp || explanation.length < 6 || kpFeynmanBusy) throw Error("请至少写 6 个字讲出你的理解。");
+      kpFeynmanBusy = true;
+      message = "正在评估你的费曼自述…";
+      draw();
+      try {
+        const verdict = (aiServer.serverConfigured || hasLocalAiKey(loadAiConfig()))
+          ? await evaluateFeynmanExplanation({ kp, explanation })
+          : offlineFeynmanCheck(kp, explanation);
+        const st = studioState(p);
+        st.feynman[kp.id] ??= [];
+        st.feynman[kp.id].push(verdict);
+        save();
+        message = `费曼检验完成：${verdict.score} 分（${verdict.verdict}），真实掌握度已实时更新！`;
+      } finally {
+        kpFeynmanBusy = false;
+        draw();
+      }
+      break;
+    }
     case "aiConfig": {
       if (!adult) return;
       saveAiConfig({
@@ -1276,6 +1747,19 @@ root.addEventListener("click", async (e) => {
     showError(err);
   }
 });
+root.addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const target = e.target.closest('[role="button"][data-act]');
+  if (!target) return;
+  e.preventDefault();
+  lastInput = Date.now();
+  message = "";
+  try {
+    await act(target.dataset.act);
+  } catch (err) {
+    showError(err);
+  }
+});
 root.addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
@@ -1305,6 +1789,36 @@ root.addEventListener("change", (e) => {
     if (preset && form) {
       form.elements.baseUrl.value = preset.baseUrl;
       form.elements.model.value = preset.model;
+    }
+    return;
+  }
+  if (el.id === "studioFile" && el.files[0]) {
+    const file = el.files[0];
+    if (/\.pdf$/i.test(file.name)) {
+      studioBusy = true; message = "正在读取教材 PDF 并渲染原页缩略图…"; draw();
+      import("./pdf.js").then(async ({ parseBook, renderPdfPagePreview }) => {
+        try {
+          const parsed = await parseBook(file);
+          const firstUnit = parsed.units.find((u) => u.text.trim()) || parsed.units[0];
+          const thumb = await renderPdfPagePreview(file, firstUnit?.page || 1).catch(() => "");
+          studioDraftTitle = parsed.title;
+          studioDraftText = parsed.units.slice(0, 3).map((u) => u.text).filter(Boolean).join("\n\n").slice(0, 4000);
+          studioPdfPreview = thumb ? { name: file.name, totalPages: parsed.units.length, page: firstUnit?.page || 1, thumb } : null;
+          message = `已提取《${parsed.title}》前 ${Math.min(3, parsed.units.length)} 页内容，点击下方按钮即可由 DeepSeek 智能拆解！`;
+        } catch (err) {
+          message = String(err.message || err);
+        } finally {
+          studioBusy = false; draw();
+        }
+      });
+    } else {
+      file.text().then((txt) => {
+        studioDraftTitle = file.name.replace(/\.(txt|md)$/i, "");
+        studioDraftText = txt.slice(0, 4000);
+        studioPdfPreview = null;
+        message = `已导入文本文件《${studioDraftTitle}》，点击下方按钮开始拆解。`;
+        draw();
+      }).catch(showError);
     }
     return;
   }

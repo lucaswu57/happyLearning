@@ -13,6 +13,7 @@ const unitTests = [
   "tests/dance-poses.mjs",
   "tests/lessons-data.mjs",
   "tests/ai.mjs",
+  "tests/multimodal-mastery.mjs",
   "tests/server.mjs",
 ];
 

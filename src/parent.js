@@ -43,7 +43,7 @@ export function hub(p) {
     `<div class="menu-grid">${sections
       .filter((x) => p.stage === "garden" || ['settings','family','shelf','report','ai'].includes(x[0]))
       .map((x) => tile(...x))
-      .join("")}</div>`
+      .join("")}${tile(p.stage === "garden" ? "analytics" : "schooltab:analytics", "map", "AI 学情分析大屏", "五维雷达、伪掌握预警与深度报告", "blue")}</div>`
   );
 }
 export function aiSettingsPage(cfg, serverStatus, testState = {}) {

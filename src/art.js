@@ -26,6 +26,9 @@ export const pictures = {
         "",
       )}</g><path d="M0 139q42-23 98-11t99-3q41-15 103 3v32H0Z" fill="#a9c6c5"/><g stroke="#526774" stroke-width="5" stroke-linecap="round"><path d="M148 89l-26 51m26-51 26 51m-26-51 1 48"/><g transform="rotate(-24 145 80)"><rect x="98" y="72" width="74" height="18" rx="4" fill="#e0bc78"/><rect x="129" y="66" width="59" height="29" rx="4" fill="#83a8b7"/><rect x="176" y="62" width="12" height="36" rx="3" fill="#f4ce7a"/><rect x="94" y="71" width="8" height="21" rx="2" fill="#7fa4ae"/></g><circle cx="148" cy="89" r="7" fill="#f9d889"/></g>`,
   ),
+  senior: svg(
+    `<rect width="300" height="160" fill="#e2dff2"/>${cloud(26, 24, 0.85)}${cloud(214, 28, 0.8)}<path d="M0 138q55-22 118-8t94-6q45-14 88 6v30H0Z" fill="#b7b4d4"/><g transform="translate(150 82)" fill="none" stroke="#535680" stroke-width="2.5"><ellipse rx="56" ry="20" transform="rotate(-24)" stroke="#6f74a8"/><ellipse rx="56" ry="20" transform="rotate(24)" stroke="#8b7ab8"/><ellipse rx="56" ry="20" transform="rotate(86)" stroke="#5b8e9c"/><circle r="11" fill="#f2bc66" stroke="#535680"/><circle cx="44" cy="-21" r="5" fill="#e47f6b" stroke="none"/><circle cx="-46" cy="-14" r="4.5" fill="#63a89a" stroke="none"/><circle cx="8" cy="52" r="4.5" fill="#6c7cc0" stroke="none"/></g><path d="M36 122q22-42 44 0t44 0" fill="none" stroke="#e48b5e" stroke-width="3" stroke-linecap="round"/><g fill="#f0c15a"><path d="M242 42l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/><circle cx="52" cy="54" r="3.5"/></g>`,
+  ),
 };
 export const flower = svg(
   `${[0, 60, 120, 180, 240, 300].map((a) => `<ellipse cx="25" cy="13" rx="9" ry="12" fill="#f6bf50" transform="rotate(${a} 25 25)"/>`).join("")}<circle cx="25" cy="25" r="10" fill="#80562f"/><path d="M21 26q4 5 8-1" fill="none" stroke="#ffedb9" stroke-width="1.7"/>`,

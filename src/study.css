@@ -1,5 +1,6 @@
 .school { --study:#376957;--rule:#bfcec0;--paper:#f7faf1;color:#304c43;max-width:1060px;margin:auto; }
 .school.junior { --study:#386883;--rule:#b9cdd5;--paper:#f2f7f8;color:#293f49; }
+.school.senior { --study:#4d4c84;--rule:#c2c0dc;--paper:#f5f4fb;color:#2d2d4a; }
 .study-summary,.study-nav,.family-name {display:flex;align-items:center;flex-wrap:wrap;gap:14px;}
 .study-summary {border-block:1px solid var(--rule);padding:16px 2px;color:var(--study);}
 .study-summary .ico {width:26px;height:26px;}.study-nav {margin:18px 0;}

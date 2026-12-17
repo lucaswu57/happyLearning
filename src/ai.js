@@ -1,4 +1,5 @@
 import { causeKinds, subjects } from "./lessons.js";
+import { normalizeScene3D, defaultScene3D } from "./visual3d.js";
 
 export const AI_CONFIG_KEY = "little-discovery-garden.ai.v1";
 
@@ -37,6 +38,10 @@ export const DEMO_TEXTBOOKS = {
   junior: {
     title: "八年级物理 · 光的折射现象",
     text: "光从空气斜射入水中时，传播方向会发生偏折，折射角小于入射角；当光垂直射入水面时，传播方向不变。因此，站在岸边看水里的鱼或插在水杯里的筷子，看到的其实是比实际位置更浅的虚像。",
+  },
+  senior: {
+    title: "高中物理 · 平抛运动的分解与规律",
+    text: "将物体以一定水平初速度 v₀ 抛出，不计空气阻力，物体只在重力作用下做平抛运动。平抛运动可分解为水平方向的匀速直线运动（x = v₀t）与竖直方向的自由落体运动（y = ½gt²）。两方向运动相互独立，落地时间只由抛出高度决定，与水平初速度大小无关。",
   },
 };
 
@@ -465,7 +470,7 @@ export function validateWeeklyDiagnosis(raw) {
 }
 
 export async function generateWeeklyDiagnosis({ nick, stage, range, summary }) {
-  const stageName = stage === "garden" ? "幼儿园" : stage === "primary" ? "小学" : "初中";
+  const stageName = stage === "garden" ? "幼儿园" : stage === "primary" ? "小学" : stage === "junior" ? "初中" : "高中";
   const { json, model } = await chatJson({
     temperature: 0.4,
     maxTokens: 1200,
@@ -495,3 +500,624 @@ export async function generateWeeklyDiagnosis({ nick, stage, range, summary }) {
   const diagnosis = validateWeeklyDiagnosis(json);
   return { ...diagnosis, model };
 }
+
+/* ---------- 多模态教材拆解、知识点专项出题、费曼检验与 AI 助教 ---------- */
+
+export const QUESTION_DIMENSIONS = ["概念理解", "应用迁移", "易错辨析", "综合推理"];
+
+export function validateKnowledgeQuestion(raw, kpId = "kp", idx = 0) {
+  const stem = clean(raw?.stem, 150);
+  const options = (Array.isArray(raw?.options) ? raw.options : [])
+    .map((o) => clean(o, 56))
+    .filter(Boolean)
+    .slice(0, 4);
+  if (!stem || options.length < 3) return null;
+  const correctIndex =
+    Number.isInteger(raw?.correctIndex) && raw.correctIndex >= 0 && raw.correctIndex < options.length
+      ? raw.correctIndex
+      : 0;
+  const rawCauses = Array.isArray(raw?.causes) ? raw.causes : [];
+  const causes = options.map((_, i) =>
+    i === correctIndex ? null : causeList.includes(rawCauses[i]) ? rawCauses[i] : "概念混淆",
+  );
+  const dimension = QUESTION_DIMENSIONS.includes(raw?.dimension)
+    ? raw.dimension
+    : QUESTION_DIMENSIONS[idx % 3];
+  const difficulty = ["基础", "进阶", "挑战"].includes(raw?.difficulty) ? raw.difficulty : "基础";
+  return {
+    id: clean(raw?.id, 40) || `${kpId}-q${idx + 1}-${Date.now().toString(36).slice(-4)}`,
+    kpId,
+    dimension,
+    difficulty,
+    stem,
+    options,
+    correctIndex,
+    hint: clean(raw?.hint, 90) || "先回到核心原理与多模态图解，再核对题目条件。",
+    explanation: clean(raw?.explanation, 160) || "结合教材核心规律逐项排除即可得出结论。",
+    causes,
+  };
+}
+
+export function validateKnowledgePoint(raw, stage = "primary", fallbackTitle = "核心知识点", idx = 0) {
+  if (!raw || typeof raw !== "object") throw new Error("知识点数据结构无效。");
+  const validSubjects = subjects[stage] || (stage === "garden" ? ["科学启蒙", "生活认知", "数感空间", "语言表达"] : subjects.primary);
+  const subject = validSubjects.includes(raw.subject) ? raw.subject : validSubjects[0];
+  const title = clean(raw.title, 32) || `${clean(fallbackTitle, 20)} · 知识点 ${idx + 1}`;
+  const kpId =
+    clean(raw.id, 48).replace(/[^a-zA-Z0-9_-]/g, "") ||
+    `kp-${stage}-${Date.now().toString(36)}-${idx + 1}`;
+
+  const rawSteps = Array.isArray(raw.animation?.steps) ? raw.animation.steps : [];
+  const steps = rawSteps
+    .map((st, i) => ({
+      title: clean(st?.title, 20) || `第 ${i + 1} 步`,
+      caption: clean(st?.caption, 110) || "观察关键变化过程。",
+      visualTag: clean(st?.visualTag, 24) || `阶段 ${i + 1}`,
+      metric: clean(st?.metric, 28) || "",
+    }))
+    .slice(0, 5);
+  while (steps.length < 3) {
+    steps.push({
+      title: ["认识现象", "核心规律", "应用验证"][steps.length],
+      caption: clean(raw.summary, 90) || `理解「${title}」的关键变化。`,
+      visualTag: ["观察", "规律", "迁移"][steps.length],
+      metric: "",
+    });
+  }
+
+  const validArchetypes = ["cycle", "flow", "compare", "motion", "balance", "geometry"];
+  const archetype = validArchetypes.includes(raw.animation?.archetype)
+    ? raw.animation.archetype
+    : "flow";
+
+  const rawNodes = Array.isArray(raw.diagram?.nodes) ? raw.diagram.nodes : [];
+  const validRoles = ["原理", "条件", "案例", "易错", "结论"];
+  const nodes = rawNodes
+    .map((n, i) => ({
+      id: clean(n?.id, 16) || `n${i + 1}`,
+      label: clean(n?.label, 20),
+      detail: clean(n?.detail, 110) || clean(n?.label, 40),
+      role: validRoles.includes(n?.role) ? n.role : validRoles[i % validRoles.length],
+    }))
+    .filter((n) => n.label)
+    .slice(0, 6);
+  if (nodes.length < 3) {
+    nodes.push(
+      { id: "n1", label: "核心本质", detail: clean(raw.summary, 100) || title, role: "原理" },
+      { id: "n2", label: "生活类比", detail: clean(raw.analogy, 100) || "结合身边实例理解概念。", role: "案例" },
+      { id: "n3", label: "关键条件", detail: clean(raw.keyFormula, 100) || "注意适用条件与边界。", role: "条件" },
+      { id: "n4", label: "常见误区", detail: clean(raw.pitfalls?.[0], 100) || "避免只记结论忽略前提。", role: "易错" },
+    );
+  }
+
+  const questions = (Array.isArray(raw.questions) ? raw.questions : [])
+    .map((q, qIdx) => validateKnowledgeQuestion(q, kpId, qIdx))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const scene3d = raw.scene3d?.objects?.length
+    ? normalizeScene3D(raw.scene3d, title)
+    : defaultScene3D(`${title} ${subject} ${raw.summary || ""}`, stage);
+
+  return {
+    id: kpId,
+    stage,
+    subject,
+    topic: clean(raw.topic, 18) || "核心专题",
+    title,
+    difficulty: ["基础", "进阶", "挑战"].includes(raw.difficulty) ? raw.difficulty : "基础",
+    summary: clean(raw.summary, 180) || `掌握「${title}」的核心规律与实际应用。`,
+    analogy: clean(raw.analogy, 140) || "用生活中看得见的现象来类比，概念会更容易记住。",
+    keyFormula: clean(raw.keyFormula, 80) || "",
+    pitfalls: (Array.isArray(raw.pitfalls) ? raw.pitfalls : [])
+      .map((x) => clean(x, 90))
+      .filter(Boolean)
+      .slice(0, 3),
+    prerequisites: (Array.isArray(raw.prerequisites) ? raw.prerequisites : [])
+      .map((x) => clean(x, 28))
+      .filter(Boolean)
+      .slice(0, 3),
+    animation: { archetype, steps },
+    diagram: {
+      center: clean(raw.diagram?.center, 22) || title,
+      nodes,
+    },
+    scene3d,
+    questions,
+    sourceBook: clean(raw.sourceBook, 48) || "",
+    generatedAt: raw.generatedAt || new Date().toISOString(),
+  };
+}
+
+export async function decomposeTextbook({ title, text, stage = "primary", subject = "" }) {
+  const snippet = String(text || "").trim().slice(0, 4200);
+  if (snippet.length < 10) throw new Error("教材内容太短，请至少输入 10 个字再进行智能拆解。");
+  const stageName = stage === "garden" ? "幼儿园" : stage === "primary" ? "小学" : stage === "junior" ? "初中" : "高中";
+  const validSubjects = subjects[stage] || ["科学启蒙", "生活认知", "数感空间", "语言表达"];
+
+  const { json, model } = await chatJson({
+    temperature: 0.35,
+    maxTokens: 3200,
+    messages: [
+      {
+        role: "system",
+        content: [
+          `你是「小小发现园」全学段多模态 AI 课程架构师，当前面向【${stageName}】学习者。`,
+          "请把教材文本拆解为 2~3 个清晰、独立的知识点（knowledgePoints），并为每个知识点同时设计：1）分步动画脚本；2）思维导图图解节点；3）可由浏览器 3D 引擎直接渲染的声明式 scene3d 对象数组；4）3 道多维度真实掌握检验题（分别覆盖「概念理解」「应用迁移」「易错辨析」）。",
+          "严格只输出合法 JSON 对象，不要附加任何 Markdown 解释。",
+          `subject 必须从：${validSubjects.join("、")} 中选择。`,
+          `animation.archetype 必须从：cycle、flow、compare、motion、balance、geometry 中选择。`,
+          `scene3d.objects 每项 type 必须从：box、sphere、cylinder、cone、pyramid、ring、plane、arrow、line、curve 中选择；坐标范围在 [-2, 2] 内，附带简短中文 label。`,
+          `questions 中 causes 数组长度与 options 一致，正确项为 null，错误项从 ${causeList.join("、")} 中选择。`,
+          "JSON Schema：",
+          "{",
+          '  "packTitle": "教材章节总标题",',
+          '  "overview": "本章学习主线一句话概括",',
+          '  "knowledgePoints": [',
+          "    {",
+          '      "title": "知识点标题（6-18字）",',
+          `      "subject": "${subject || validSubjects[0]}",`,
+          '      "topic": "所属专题",',
+          '      "difficulty": "基础",',
+          '      "summary": "一句话讲透核心本质",',
+          '      "analogy": "贴近生活的直观类比",',
+          '      "keyFormula": "关键公式/口诀/规律（没有可留空）",',
+          '      "pitfalls": ["高频误区1", "高频误区2"],',
+          '      "prerequisites": ["前置概念1"],',
+          '      "animation": { "archetype": "flow", "steps": [{ "title": "步骤名", "caption": "该步解释", "visualTag": "关键词", "metric": "关键数值或状态" }] },',
+          '      "diagram": { "center": "核心概念短名", "nodes": [{ "id": "n1", "label": "节点名", "detail": "详细说明", "role": "原理" }] },',
+          '      "scene3d": { "title": "3D模型名称", "caption": "观察引导语", "objects": [{ "type": "sphere", "pos": [0,0.2,0], "radius": 0.5, "color": "#5f9c88", "anim": "pulse", "label": "核心" }] },',
+          '      "questions": [{ "dimension": "概念理解", "difficulty": "基础", "stem": "题干", "options": ["A","B","C"], "correctIndex": 0, "hint": "引导提示", "explanation": "详细解析", "causes": [null,"概念混淆","审题不清"] }]',
+          "    }",
+          "  ]",
+          "}",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: `学段：${stageName}\n教材标题：${title}\n教材原文：\n${snippet}`,
+      },
+    ],
+  });
+
+  const rawPoints = Array.isArray(json?.knowledgePoints) ? json.knowledgePoints : [];
+  if (!rawPoints.length) throw new Error("DeepSeek 未拆解出有效知识点，请补充更完整的教材正文后重试。");
+  const knowledgePoints = rawPoints.slice(0, 4).map((kp, idx) =>
+    validateKnowledgePoint({ ...kp, sourceBook: title }, stage, title, idx),
+  );
+  return {
+    packTitle: clean(json.packTitle, 40) || clean(title, 40),
+    overview: clean(json.overview, 140) || `已拆解出 ${knowledgePoints.length} 个核心知识点，支持多模态可视化与掌握度检验。`,
+    knowledgePoints,
+    model,
+  };
+}
+
+export async function generatePointQuestions({ kp, count = 3, focus = "balanced" }) {
+  const stageName = kp.stage === "garden" ? "幼儿园" : kp.stage === "primary" ? "小学" : kp.stage === "junior" ? "初中" : "高中";
+  const focusDesc = {
+    balanced: "均衡覆盖概念理解、应用迁移、易错辨析三个维度",
+    transfer: "重点设计换场景的应用迁移题，验证是否真正会举一反三而非死记硬背",
+    trap: "重点针对常见误区设计易错辨析与反例题，暴露概念漏洞",
+    verify: "真实掌握防伪复测：不要出原题套话，全部用新情境检验核心因果",
+  }[focus] || "均衡检验真实掌握度";
+
+  const existingStems = (kp.questions || []).map((q) => q.stem).slice(0, 8);
+  const { json, model } = await chatJson({
+    temperature: 0.45,
+    maxTokens: 1800,
+    messages: [
+      {
+        role: "system",
+        content: [
+          `你是「小小发现园」${stageName}命题与真实掌握度评测专家。`,
+          `请围绕给定知识点生成 ${count} 道高质量、不重复的选择题，命题策略：${focusDesc}。`,
+          `每题必须标明 dimension（${QUESTION_DIMENSIONS.join("/")}）、difficulty（基础/进阶/挑战）、hint、explanation、causes（正确项 null，错误项从 ${causeList.join("/")} 选取）。`,
+          "严格只输出 JSON：{\"questions\": [...]}。",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: [
+          `知识点：${kp.title}（${kp.subject} · ${kp.topic}）`,
+          `核心本质：${kp.summary}`,
+          kp.keyFormula ? `关键规律：${kp.keyFormula}` : "",
+          kp.pitfalls?.length ? `高频误区：${kp.pitfalls.join("；")}` : "",
+          existingStems.length ? `请避开以下已有题干：\n- ${existingStems.join("\n- ")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      },
+    ],
+  });
+
+  const list = (Array.isArray(json?.questions) ? json.questions : [])
+    .map((q, idx) => validateKnowledgeQuestion(q, kp.id, (kp.questions?.length || 0) + idx))
+    .filter(Boolean);
+  if (!list.length) throw new Error("AI 未能生成有效题目，请重试。");
+  return { questions: list, model };
+}
+
+export async function evaluateFeynmanExplanation({ kp, explanation }) {
+  const answer = String(explanation || "").trim().slice(0, 1000);
+  if (answer.length < 6) throw new Error("请先用自己的话至少写 6 个字讲一讲这个知识点。");
+
+  const { json, model } = await chatJson({
+    temperature: 0.25,
+    maxTokens: 900,
+    messages: [
+      {
+        role: "system",
+        content: [
+          "你是费曼学习法评测导师。学习者尝试用自己的话讲解一个知识点，请你判断他是否「真实掌握」而不是模糊背诵。",
+          "严格只输出合法 JSON：",
+          "{",
+          '  "score": 0到100的整数,',
+          '  "verdict": "真懂了 或 基本理解 或 有概念漏洞",',
+          '  "grasped": ["已经讲对的关键点1"],',
+          '  "missing": ["遗漏或讲偏的关键点1（若全对可为空数组）"],',
+          '  "feedback": "温暖具体的改进反馈与一句追问（30-100字）"',
+          "}",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: `知识点：${kp.title}\n标准核心本质：${kp.summary}\n关键规律：${kp.keyFormula || "无"}\n常见误区：${(kp.pitfalls || []).join("；") || "无"}\n\n学生的费曼自述：\n${answer}`,
+      },
+    ],
+  });
+
+  const score = Math.max(0, Math.min(100, Math.round(Number(json?.score) || 60)));
+  const verdict = ["真懂了", "基本理解", "有概念漏洞"].includes(json?.verdict)
+    ? json.verdict
+    : score >= 82
+      ? "真懂了"
+      : score >= 60
+        ? "基本理解"
+        : "有概念漏洞";
+  return {
+    score,
+    verdict,
+    grasped: (Array.isArray(json?.grasped) ? json.grasped : []).map((x) => clean(x, 70)).filter(Boolean).slice(0, 3),
+    missing: (Array.isArray(json?.missing) ? json.missing : []).map((x) => clean(x, 70)).filter(Boolean).slice(0, 3),
+    feedback: clean(json?.feedback, 180) || "表达得很清楚，试着再举一个生活例子就更完美了！",
+    model,
+    day: new Date().toISOString().slice(0, 10),
+  };
+}
+
+export async function askAiTutor({ kp, question }) {
+  const q = String(question || "").trim().slice(0, 400);
+  if (!q) throw new Error("请先输入想问的问题。");
+  const stageName = kp.stage === "garden" ? "幼儿园（3-6岁，用童趣短句）" : kp.stage === "primary" ? "小学（用直观生活比喻）" : kp.stage === "junior" ? "初中（讲清因果与推导）" : "高中（严谨建模与本质分析）";
+
+  const { json, model } = await chatJson({
+    temperature: 0.4,
+    maxTokens: 800,
+    messages: [
+      {
+        role: "system",
+        content: [
+          `你是「小小发现园」启发式 AI 导师，面向${stageName}。`,
+          "请围绕当前知识点用清晰、直观的方式解答提问，并给出一句启发思考的小追问。",
+          '只输出 JSON：{"answer":"清晰解答（60-200字）","followUp":"一句引导思考的追问（15-45字）"}',
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: `当前知识点：${kp.title}（${kp.subject}）\n核心概要：${kp.summary}\n关键规律：${kp.keyFormula || "无"}\n\n学生提问：${q}`,
+      },
+    ],
+  });
+
+  return {
+    answer: clean(json?.answer, 320) || kp.summary,
+    followUp: clean(json?.followUp, 90) || "你能用身边的一个例子来验证刚才的想法吗？",
+    model,
+  };
+}
+
+// Offline-ready rich multimodal textbook decomposition packs for instant experience across all 4 stages.
+export const SAMPLE_MULTIMODAL_PACKS = {
+  garden: {
+    packTitle: "生活与自然启蒙 · 交通与四季",
+    overview: "通过红绿灯安全规则与植物生长循环，体验多模态动画、图解卡片与 3D 立体模型。",
+    knowledgePoints: [
+      validateKnowledgePoint(
+        {
+          id: "sample-garden-traffic",
+          title: "认识红绿灯与斑马线",
+          subject: "生活认知",
+          topic: "安全出行",
+          difficulty: "基础",
+          summary: "红灯亮了停一停，绿灯亮了先向左看再向右看，拉好大人的手走斑马线。",
+          analogy: "红绿灯就像马路上的指挥官：红灯张开手说停，绿灯招招手说可以走。",
+          keyFormula: "红灯停 · 绿灯行 · 黄灯等一等",
+          pitfalls: ["看到绿灯直接撒手往前跑，忘记先左右看车", "黄灯闪烁时抢跑过马路"],
+          prerequisites: ["认识红黄绿三种颜色"],
+          animation: {
+            archetype: "flow",
+            steps: [
+              { title: "红灯停一停", caption: "人行横道红灯亮起，站在安全线后面耐心等待。", visualTag: "红灯停", metric: "站在安全线后" },
+              { title: "绿灯左右看", caption: "绿灯亮起来了，先向左看、再向右看，确认没有车。", visualTag: "左右观察", metric: "一停二看" },
+              { title: "拉手走斑马线", caption: "拉紧大人的手，稳稳当当沿着白色斑马线通过。", visualTag: "安全通过", metric: "不跑不闹" },
+            ],
+          },
+          diagram: {
+            center: "安全过马路",
+            nodes: [
+              { id: "n1", label: "红灯停", detail: "看到红灯要立刻停在马路边安全线后面。", role: "原理" },
+              { id: "n2", label: "绿灯看左右", detail: "绿灯亮了也要先左看右看，确认车辆停稳。", role: "条件" },
+              { id: "n3", label: "走斑马线", detail: "牵好大人的手，沿着白色条纹走过去。", role: "案例" },
+              { id: "n4", label: "不抢黄灯", detail: "黄灯闪烁提醒马上变红灯，不能加速冲刺。", role: "易错" },
+            ],
+          },
+          scene3d: defaultScene3D("红绿灯", "garden"),
+          questions: [
+            {
+              dimension: "概念理解",
+              difficulty: "基础",
+              stem: "走到路口，人行横道的红灯亮了，我们应该怎么做？",
+              options: ["停在安全线后等一等", "快步跑过马路", "在斑马线上玩耍"],
+              correctIndex: 0,
+              hint: "红灯就像伸出小手喊停哦。",
+              explanation: "红灯停、绿灯行，红灯亮时要在安全线后面安静等待。",
+              causes: [null, "概念混淆", "审题不清"],
+            },
+            {
+              dimension: "应用迁移",
+              difficulty: "进阶",
+              stem: "绿灯刚刚亮起来，小兔准备过马路，最安全的做法是？",
+              options: ["自己先冲过去", "先向左看再向右看，拉好大人走斑马线", "边看绘本边走"],
+              correctIndex: 1,
+              hint: "绿灯亮了还要先看看有没有转弯的车。",
+              explanation: "绿灯亮起后先左右确认安全，再拉着大人的手走斑马线。",
+              causes: ["方法不当", null, "审题不清"],
+            },
+            {
+              dimension: "易错辨析",
+              difficulty: "进阶",
+              stem: "绿灯开始闪烁并快变黄灯了，但还没走上斑马线，应该？",
+              options: ["赶紧加速跑过去", "停在路边等下一次绿灯", "闭着眼睛走"],
+              correctIndex: 1,
+              hint: "黄灯是在提醒大家准备停下来。",
+              explanation: "黄灯提醒信号即将切换，站在路边等下一轮绿灯最安全。",
+              causes: ["概念混淆", null, "方法不当"],
+            },
+          ],
+          sourceBook: "示范教材 · 生活与自然启蒙",
+        },
+        "garden",
+        "认识红绿灯与斑马线",
+        0,
+      ),
+    ],
+  },
+  primary: {
+    packTitle: "三年级科学 · 水的三态变化与循环",
+    overview: "从温度变化切入，通过动画、概念图解与 3D 水分子模型直观理解固态、液态、气态相互转化。",
+    knowledgePoints: [
+      validateKnowledgePoint(
+        {
+          id: "sample-primary-water-states",
+          title: "水的三态变化与温度临界点",
+          subject: "科学",
+          topic: "物质变化",
+          difficulty: "基础",
+          summary: "水在 0℃ 以下结成固态冰，常温下呈液态，受热蒸发或在 100℃ 沸腾变成看不见的气态水蒸气，遇冷又凝结成小水珠。",
+          analogy: "水分子就像操场上的小朋友：天冷抱团站整齐变成冰，常温手拉手自由走动是水，加热后四处奔跑散开就是水蒸气。",
+          keyFormula: "0℃ 冰水界限 · 100℃ 沸腾 · 遇冷液化凝结",
+          pitfalls: ["把烧水时看到的“白气”误认为水蒸气（白气其实是液态小水珠，水蒸气无色透明看不见）", "以为只有到 100℃ 水才会蒸发"],
+          prerequisites: ["温度计读数", "固液气的基本特征"],
+          animation: {
+            archetype: "cycle",
+            steps: [
+              { title: "0℃ 以下结冰", caption: "液态水放热降温到 0℃ 以下，水分子排列整齐形成固态冰。", visualTag: "固态 · 冰", metric: "≤ 0℃" },
+              { title: "常温流动水", caption: "冰吸热融化为液态水，有固定体积但没有固定形状。", visualTag: "液态 · 水", metric: "0℃ ~ 100℃" },
+              { title: "受热变水蒸气", caption: "水在任何温度都会蒸发，100℃ 剧烈沸腾变成看不见的气体。", visualTag: "气态 · 水蒸气", metric: "蒸发 / 100℃" },
+              { title: "遇冷凝结成滴", caption: "热的水蒸气遇到冷物体放热，凝结成看得见的小水珠（白气/云）。", visualTag: "液化 · 凝结", metric: "遇冷放热" },
+            ],
+          },
+          diagram: {
+            center: "水的三态循环",
+            nodes: [
+              { id: "n1", label: "固态（冰）", detail: "0℃ 以下形成，有固定形状，受热融化吸水。", role: "原理" },
+              { id: "n2", label: "液态（水）", detail: "常温可流动，蒸发吸热、结冰放热。", role: "条件" },
+              { id: "n3", label: "气态（水蒸气）", detail: "无色无味看不见，充满空间。", role: "结论" },
+              { id: "n4", label: "白气不是气", detail: "壶口冒出的白气其实是水蒸气遇冷液化成的小水珠！", role: "易错" },
+              { id: "n5", label: "冰饮杯外壁水珠", detail: "空气中水蒸气遇冷玻璃凝结而成，不是杯子漏水。", role: "案例" },
+            ],
+          },
+          scene3d: defaultScene3D("水分子三态", "primary"),
+          questions: [
+            {
+              dimension: "概念理解",
+              difficulty: "基础",
+              stem: "标准大气压下，液态水开始结冰和剧烈沸腾的温度分别是？",
+              options: ["0℃ 和 100℃", "10℃ 和 90℃", "0℃ 和 50℃"],
+              correctIndex: 0,
+              hint: "记住水的两个关键温度界点。",
+              explanation: "标准大气压下，水的凝固点为 0℃，沸点为 100℃。",
+              causes: [null, "概念混淆", "概念混淆"],
+            },
+            {
+              dimension: "应用迁移",
+              difficulty: "进阶",
+              stem: "夏天从冰箱拿出一罐冰可乐，过一会儿罐子外壁出现许多小水珠，这些水珠来自？",
+              options: ["罐子里的可乐渗出来了", "空气中的水蒸气遇冷凝结而成", "冰箱里的冰直接粘在外面"],
+              correctIndex: 1,
+              hint: "想想空气里藏着什么看不见的东西，遇到冷表面会发生什么？",
+              explanation: "空气中存在看不见的水蒸气，遇到冰冷的罐壁放热凝结成液态小水珠。",
+              causes: ["概念混淆", null, "审题不清"],
+            },
+            {
+              dimension: "易错辨析",
+              difficulty: "挑战",
+              stem: "关于“水蒸气”，下面哪一句说法是正确的？",
+              options: ["烧水时壶嘴冒出的“白气”就是水蒸气", "水只有烧到 100℃ 时才会变成水蒸气", "水蒸气是无色透明、肉眼看不见的气体"],
+              correctIndex: 2,
+              hint: "湿衣服在太阳下没到 100℃ 也会变干哦，壶嘴白气其实是小水珠。",
+              explanation: "真正的水蒸气看不见；“白气”是液态小水珠，且蒸发在任何温度下都能发生。",
+              causes: ["概念混淆", "概念混淆", null],
+            },
+          ],
+          sourceBook: "示范教材 · 三年级科学",
+        },
+        "primary",
+        "水的三态变化",
+        0,
+      ),
+    ],
+  },
+  junior: {
+    packTitle: "八年级物理 · 光的折射与视深规律",
+    overview: "通过动态光路演示、因果图解与可旋转 3D 折射空间模型，彻底搞懂入射角、折射角与视深变浅现象。",
+    knowledgePoints: [
+      validateKnowledgePoint(
+        {
+          id: "sample-junior-refraction",
+          title: "光的折射规律与视深变浅",
+          subject: "物理",
+          topic: "光学",
+          difficulty: "进阶",
+          summary: "光从空气斜射入水或玻璃时向法线偏折（折射角 < 入射角）；垂直入射方向不变；岸上看水下物体因折射呈变浅虚像。",
+          analogy: "就像小推车斜着从光滑水泥地驶入松软草地，先进入草地的一侧轮子变慢，车身就会向法线方向拐弯。",
+          keyFormula: "空气斜射入水：折射角 < 入射角（空气中角总是更大）",
+          pitfalls: ["把入射角误当作光线与水面的夹角（正确定义是光线与法线的夹角）", "误以为垂直射入水面也会偏折", "叉鱼时直接瞄准看到的鱼上方而不是下方"],
+          prerequisites: ["光的直线传播", "法线与入射角定义"],
+          animation: {
+            archetype: "compare",
+            steps: [
+              { title: "斜射入水向法线折", caption: "光从空气斜射入水中，传播速度变慢，折射光线向法线靠拢。", visualTag: "∠r < ∠i", metric: "空气 → 水" },
+              { title: "垂直入射不偏折", caption: "当入射角为 0°（沿法线垂直射入）时，传播方向不改变。", visualTag: "∠r = ∠i = 0°", metric: "垂直入射" },
+              { title: "水射向空气远离法线", caption: "光路可逆！鱼反射的光从水进入空气时远离法线，人眼逆着光线看到变浅的虚像。", visualTag: "视深变浅", metric: "虚像在实像上方" },
+            ],
+          },
+          diagram: {
+            center: "光的折射规律",
+            nodes: [
+              { id: "n1", label: "三线共面两线分居", detail: "折射光线、入射光线和法线在同一平面，且分居法线两侧。", role: "原理" },
+              { id: "n2", label: "空气角更大", detail: "无论空气→水还是水→空气，空气中的那个角始终大于水中的角。", role: "结论" },
+              { id: "n3", label: "垂直入射不变向", detail: "入射角为 0° 时折射角也为 0°，方向不变但波速改变。", role: "条件" },
+              { id: "n4", label: "叉鱼要瞄准下方", detail: "看到的鱼是偏高的虚像，真正的鱼在虚像正下方。", role: "案例" },
+              { id: "n5", label: "切忌看成水面夹角", detail: "入射角与折射角都是光线与「法线」的夹角，而非与界面夹角。", role: "易错" },
+            ],
+          },
+          scene3d: defaultScene3D("光的折射", "junior"),
+          questions: [
+            {
+              dimension: "概念理解",
+              difficulty: "基础",
+              stem: "一束光从空气斜射入水中，若入射光线与水面的夹角为 30°，则入射角和折射角的关系是？",
+              options: ["入射角 30°，折射角小于 30°", "入射角 60°，折射角小于 60°", "入射角 60°，折射角大于 60°"],
+              correctIndex: 1,
+              hint: "注意！题目给的是与「水面」的夹角，先算出与法线的夹角。",
+              explanation: "法线垂直水面，入射角 = 90° - 30° = 60°；空气斜射入水折射角小于入射角，故小于 60°。",
+              causes: ["审题不清", null, "概念混淆"],
+            },
+            {
+              dimension: "应用迁移",
+              difficulty: "进阶",
+              stem: "渔夫站在清澈的河岸上用鱼叉叉水里的鱼，要想叉中，应该瞄准所看到鱼的哪个位置？",
+              options: ["正上方", "正下方", "正对看到的位置"],
+              correctIndex: 1,
+              hint: "鱼发出的光从水射入空气会远离法线，人眼看到的是偏浅的虚像。",
+              explanation: "岸上看到的鱼是折射形成的偏浅虚像，鱼的真实位置在虚像下方，因此要瞄准下方。",
+              causes: ["概念混淆", null, "方法不当"],
+            },
+            {
+              dimension: "易错辨析",
+              difficulty: "挑战",
+              stem: "一束激光垂直射向平静水面，进入水中后发生的变化是？",
+              options: ["传播方向不变，但传播速度变慢", "向法线偏折，折射角变小", "传播方向和速度都不变"],
+              correctIndex: 0,
+              hint: "垂直入射时入射角是 0°，但光在水中的速度比空气中慢。",
+              explanation: "垂直入射时光路方向不变（∠r = 0°），但介质改变导致光速减小。",
+              causes: [null, "概念混淆", "概念混淆"],
+            },
+          ],
+          sourceBook: "示范教材 · 八年级物理",
+        },
+        "junior",
+        "光的折射规律",
+        0,
+      ),
+    ],
+  },
+  senior: {
+    packTitle: "高中物理 · 平抛运动的分解与矢量合成",
+    overview: "把复杂的二维曲线运动拆成两个一维独立运动，借助动画轨迹、矢量图解与 3D 空间模型建立矢量分解思维。",
+    knowledgePoints: [
+      validateKnowledgePoint(
+        {
+          id: "sample-senior-projectile",
+          title: "平抛运动的独立性与速度偏转角",
+          subject: "物理",
+          topic: "曲线运动",
+          difficulty: "进阶",
+          summary: "平抛运动 = 水平匀速直线运动（x = v₀t） + 竖直自由落体运动（y = ½gt²）。落地时间仅取决于高度 h，速度偏转角正切值是位移偏转角正切值的 2 倍。",
+          analogy: "就像从匀速行驶的列车窗口松手丢下一颗石子：向前惯性不变，同时受重力竖直下落，两者互不干扰。",
+          keyFormula: "t = √(2h/g) · x = v₀t · tan θ = 2 tan α",
+          pitfalls: ["误以为水平初速度越大落地时间越长", "把速度偏转角 θ 与位移偏转角 α 混为一谈（tan θ = 2 tan α）"],
+          prerequisites: ["自由落体规律", "运动的合成与分解"],
+          animation: {
+            archetype: "motion",
+            steps: [
+              { title: "水平方向：匀速不变", caption: "水平方向不受外力，vₓ = v₀ 恒定，水平位移 x = v₀t。", visualTag: "x = v₀t", metric: "aₓ = 0" },
+              { title: "竖直方向：自由落体", caption: "只受重力，vᵧ = gt，竖直位移 y = ½gt²，落地时间只看高度。", visualTag: "y = ½gt²", metric: "aᵧ = g" },
+              { title: "合运动：抛物线与偏转角", caption: "任意时刻速度方向反向延长线必过水平位移中点：tan θ = 2 tan α。", visualTag: "tan θ = 2 tan α", metric: "合轨迹为抛物线" },
+            ],
+          },
+          diagram: {
+            center: "平抛运动模型",
+            nodes: [
+              { id: "n1", label: "水平匀速", detail: "vₓ = v₀，x = v₀t，决定水平射程。", role: "原理" },
+              { id: "n2", label: "竖直自由落体", detail: "vᵧ = gt，y = ½gt²，唯一决定空中飞行时间 t = √(2h/g)。", role: "条件" },
+              { id: "n3", label: "中点推论", detail: "任意点速度反向延长线交于水平位移中点，tan θ = 2 tan α。", role: "结论" },
+              { id: "n4", label: "斜面平抛", detail: "落回倾角 α 斜面时，位移偏转角恒等于斜面倾角 α。", role: "案例" },
+              { id: "n5", label: "勿混落地时间", detail: "增大 v₀ 只增加射程 x，绝不改变同一高度下的落地时间 t。", role: "易错" },
+            ],
+          },
+          scene3d: defaultScene3D("平抛运动", "senior"),
+          questions: [
+            {
+              dimension: "概念理解",
+              difficulty: "基础",
+              stem: "A、B 两球从同一高度同时水平抛出，v_A = 2v_B（不计空气阻力），下列说法正确的是？",
+              options: ["A 球落地时间是 B 球的 2 倍", "两球同时落地，A 球水平射程是 B 球的 2 倍", "B 球先落地"],
+              correctIndex: 1,
+              hint: "落地时间由哪一个方向的运动决定？",
+              explanation: "两球高度相同，竖直方向均做自由落体，故同时落地；射程 x = v₀t 与初速度成正比。",
+              causes: ["概念混淆", null, "概念混淆"],
+            },
+            {
+              dimension: "应用迁移",
+              difficulty: "进阶",
+              stem: "某物体做平抛运动，在某时刻位移与水平方向夹角为 α，速度与水平方向夹角为 θ，则满足？",
+              options: ["tan θ = tan α", "tan θ = 2 tan α", "θ = 2α"],
+              correctIndex: 1,
+              hint: "写出 tan θ = vᵧ/vₓ = gt/v₀ 和 tan α = y/x = gt/(2v₀) 对比一下。",
+              explanation: "正切值成 2 倍关系（tan θ = 2 tan α），注意不是角度本身等于 2 倍！",
+              causes: ["方法不当", null, "概念混淆"],
+            },
+            {
+              dimension: "易错辨析",
+              difficulty: "挑战",
+              stem: "以初速度 v₀ = 10 m/s 水平抛出一小球（g = 10 m/s²），经过 1 s 后小球速度大小是多少？",
+              options: ["10 m/s", "20 m/s", "10√2 m/s"],
+              correctIndex: 2,
+              hint: "速度是矢量！vₓ 与 vᵧ 相互垂直，不能直接相加。",
+              explanation: "1 s 时 vₓ = 10 m/s，vᵧ = gt = 10 m/s，合速度 v = √(vₓ² + vᵧ²) = 10√2 m/s。",
+              causes: ["审题不清", "方法不当", null],
+            },
+          ],
+          sourceBook: "示范教材 · 高中物理",
+        },
+        "senior",
+        "平抛运动的独立性",
+        0,
+      ),
+    ],
+  },
+};
+

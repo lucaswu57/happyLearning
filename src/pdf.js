@@ -94,3 +94,28 @@ export async function parseBook(file) {
     await pdf.destroy();
   }
 }
+
+export async function renderPdfPagePreview(file, pageNo = 1, maxWidth = 520) {
+  if (!file || typeof document === "undefined") return "";
+  const data = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({
+    data,
+    isEvalSupported: false,
+    useSystemFonts: true,
+  }).promise;
+  try {
+    const safePage = Math.max(1, Math.min(pdf.numPages, Number(pageNo) || 1));
+    const page = await pdf.getPage(safePage);
+    const vp1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, maxWidth / Math.max(1, vp1.width));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    return canvas.toDataURL("image/png");
+  } finally {
+    await pdf.destroy();
+  }
+}
