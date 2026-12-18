@@ -3,6 +3,33 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  messagesToGeminiPayload,
+  extractGeminiText,
+  wrapAsOpenAiResponse,
+} from "../server-ai.mjs";
+
+// 0. Gemini payload adapter unit checks
+const gPayload = messagesToGeminiPayload(
+  [
+    { role: "system", content: "只输出 JSON" },
+    { role: "user", content: "测试" },
+    { role: "assistant", content: "收到" },
+  ],
+  { temperature: 0.2, maxTokens: 800, jsonMode: true },
+);
+assert.equal(gPayload.systemInstruction.parts[0].text, "只输出 JSON");
+assert.equal(gPayload.contents[0].role, "user");
+assert.equal(gPayload.contents[1].role, "model");
+assert.equal(gPayload.generationConfig.responseMimeType, "application/json");
+assert.equal(
+  extractGeminiText({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }),
+  '{"ok":true}',
+);
+assert.equal(
+  wrapAsOpenAiResponse('{"ok":true}', "gemini-4-hydrogen").choices[0].message.content,
+  '{"ok":true}',
+);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (!existsSync(path.join(root, "dist", "index.html"))) {
@@ -18,6 +45,10 @@ const server = spawn(process.execPath, ["server.mjs"], {
     ...process.env,
     HOST: "127.0.0.1",
     PORT: String(port),
+    GEMINI_API_KEY: "",
+    GOOGLE_API_KEY: "",
+    GOOGLE_CLOUD_PROJECT: "",
+    GOOGLE_GENAI_USE_ENTERPRISE: "false",
     DEEPSEEK_API_KEY: "",
   },
 });
@@ -76,7 +107,7 @@ try {
   });
   assert.equal(chatRes.status, 400);
   const chatJson = await chatRes.json();
-  assert.match(chatJson.error, /DeepSeek API Key/);
+  assert.match(chatJson.error, /Gemini API Key/);
 
   // 5. Path traversal protection
   const escapeRes = await fetch(`${base}/%2e%2e/package.json`);

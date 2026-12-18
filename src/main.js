@@ -774,12 +774,12 @@ async function act(action) {
     if(kpQuizGenBusy)return;
     const kp=ensureKpInStudio(kpId);
     if(!kp)return;
-    kpQuizGenBusy=true; message='DeepSeek 正在按本知识点生成多维变式检验题…'; draw();
+    kpQuizGenBusy=true; message='Gemini AI 正在按本知识点生成多维变式检验题…'; draw();
     try{
       const res=await generatePointQuestions({kp,count:3,focus});
       kp.questions=[...res.questions,...(kp.questions||[])].slice(0,15);
       save();
-      message=`DeepSeek（${res.model}）已生成 ${res.questions.length} 道全新专项检验题！`;
+      message=`AI（${res.model}）已生成 ${res.questions.length} 道全新专项检验题！`;
       if(page==='studioquiz')startStudioQuizForKp(kp,focus);
     }catch(err){
       message=String(err.message||err);
@@ -913,7 +913,7 @@ async function act(action) {
   if(cmd==='anairun'){
     if(aiBusy)return;
     const analytics=buildStageAnalytics(p,stageKnowledgePoints(p),p.stage==='garden'?[]:curriculum(p),dateKey(Date.now(),p.zone));
-    aiBusy=true;message='DeepSeek 正在综合五维掌握度、伪掌握预警与错因分布生成深度诊断…';draw();
+    aiBusy=true;message='Gemini AI 正在综合五维掌握度、伪掌握预警与错因分布生成深度诊断…';draw();
     try{
       const diag=await generateWeeklyDiagnosis({
         nick:p.nick,
@@ -932,7 +932,7 @@ async function act(action) {
       p.aiReports??={};
       p.aiReports[`${p.stage}/analytics`]=diag;
       save();
-      message=`DeepSeek（${diag.model}）深度学情诊断已生成！`;
+      message=`AI（${diag.model}）深度学情诊断已生成！`;
     }catch(err){
       message=String(err.message||err);
     }finally{aiBusy=false;draw();}
@@ -948,7 +948,7 @@ async function act(action) {
     if(aiTest.busy)return;
     const form=root.querySelector('#aiConfig');
     const override=form?saveAiConfig({preset:form.elements.preset.value,baseUrl:form.elements.baseUrl.value,model:form.elements.model.value,apiKey:form.elements.apiKey.value}):loadAiConfig();
-    aiTest={busy:true,result:'正在连接 DeepSeek 测试接口…'};draw();
+    aiTest={busy:true,result:'正在连接 Gemini / AI 测试接口…'};draw();
     try{
       const r=await testAiConnection(override);
       aiTest={busy:false,result:`连接成功！模型：${r.model}，响应耗时 ${r.ms} ms。`};
@@ -1529,10 +1529,10 @@ async function submit(form) {
       if (!t || txt.length < 10) throw Error("请填写教材标题与至少 10 字正文内容。");
       studioDraftTitle = t; studioDraftText = txt; studioDraftSubject = sub;
       if (!aiServer.serverConfigured && !hasLocalAiKey(loadAiConfig())) {
-        throw Error("尚未配置 DeepSeek API Key。可点上方「一键加载示范包」直接体验多模态效果，或在「家长空间 → AI 引擎」填入 DeepSeek 密钥后实时拆解任意教材。");
+        throw Error("尚未配置 Gemini API Key。可点上方「一键加载示范包」直接体验多模态效果，或在「家长空间 → AI 引擎」填入密钥后实时拆解任意教材。");
       }
       studioBusy = true;
-      message = "DeepSeek 正在拆解知识点并生成动画、图解、3D 模型与检验题（约 10-25 秒）…";
+      message = "Gemini AI 正在拆解知识点并生成动画、图解、3D 模型与检验题（约 8-20 秒）…";
       draw();
       try {
         const res = await decomposeTextbook({ title: t, text: txt, stage: p.stage, subject: sub });
@@ -1543,7 +1543,7 @@ async function submit(form) {
         save();
         activeKpId = res.knowledgePoints[0].id;
         mmState = { mode: "animation", animStep: 0, animPlaying: false, selectedNodeId: res.knowledgePoints[0].diagram?.nodes?.[0]?.id || "", tutorHistory: [], tutorBusy: false };
-        message = `DeepSeek（${res.model}）已成功拆解出 ${res.knowledgePoints.length} 个多模态知识点！`;
+        message = `Gemini AI（${res.model}）已成功拆解出 ${res.knowledgePoints.length} 个多模态知识点！`;
         go("kpview");
       } finally {
         studioBusy = false;
@@ -1892,6 +1892,10 @@ setInterval(() => {
   }
 }, 3000);
 draw();
+getServerAiStatus().then((s) => {
+  aiServer = s;
+  if (["studio", "ai"].includes(page) || (page === "home" && schoolTab === "studio")) draw();
+});
 
 root.addEventListener("dragstart", (e) => {
   const item = e.target.closest("[data-piece]");

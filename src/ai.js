@@ -4,23 +4,33 @@ import { normalizeScene3D, defaultScene3D } from "./visual3d.js";
 export const AI_CONFIG_KEY = "little-discovery-garden.ai.v1";
 
 export const AI_PRESETS = {
+  "gemini-cloud": {
+    label: "Google Gemini（Cloud Run 云端免密钥 / 推荐）",
+    provider: "gemini-vertex",
+    baseUrl: "https://aiplatform.googleapis.com",
+    model: "gemini-2.5-flash",
+  },
+  "gemini-api": {
+    label: "Google Gemini API（AI Studio 密钥）",
+    provider: "gemini-api",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    model: "gemini-2.5-flash",
+  },
   deepseek: {
-    label: "DeepSeek Chat（推荐）",
+    label: "DeepSeek Chat（兼容模式）",
+    provider: "openai-compatible",
     baseUrl: "https://api.deepseek.com",
     model: "deepseek-chat",
   },
-  "deepseek-reasoner": {
-    label: "DeepSeek Reasoner（深度推理）",
-    baseUrl: "https://api.deepseek.com",
-    model: "deepseek-reasoner",
-  },
   modelscope: {
     label: "魔搭社区 Qwen（OpenAI 兼容）",
+    provider: "openai-compatible",
     baseUrl: "https://api-inference.modelscope.cn/v1",
     model: "Qwen/Qwen2.5-72B-Instruct",
   },
   ollama: {
     label: "本地 Ollama（家庭私有零联网）",
+    provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "qwen2.5:7b",
   },
@@ -46,9 +56,9 @@ export const DEMO_TEXTBOOKS = {
 };
 
 const defaultConfig = () => ({
-  preset: "deepseek",
-  baseUrl: AI_PRESETS.deepseek.baseUrl,
-  model: AI_PRESETS.deepseek.model,
+  preset: "gemini-cloud",
+  baseUrl: AI_PRESETS["gemini-cloud"].baseUrl,
+  model: AI_PRESETS["gemini-cloud"].model,
   apiKey: "",
 });
 
@@ -57,11 +67,13 @@ export function loadAiConfig() {
     const raw = globalThis.localStorage?.getItem(AI_CONFIG_KEY);
     if (!raw) return defaultConfig();
     const parsed = JSON.parse(raw);
+    const preset = AI_PRESETS[parsed.preset] ? parsed.preset : "gemini-cloud";
     return {
       ...defaultConfig(),
       ...parsed,
-      baseUrl: String(parsed.baseUrl || AI_PRESETS.deepseek.baseUrl).trim(),
-      model: String(parsed.model || AI_PRESETS.deepseek.model).trim(),
+      preset,
+      baseUrl: String(parsed.baseUrl || AI_PRESETS[preset].baseUrl).trim(),
+      model: String(parsed.model || AI_PRESETS[preset].model).trim(),
       apiKey: String(parsed.apiKey || "").trim(),
     };
   } catch {
@@ -70,10 +82,11 @@ export function loadAiConfig() {
 }
 
 export function saveAiConfig(cfg) {
+  const preset = AI_PRESETS[cfg.preset] ? cfg.preset : "gemini-cloud";
   const next = {
-    preset: AI_PRESETS[cfg.preset] ? cfg.preset : "deepseek",
-    baseUrl: String(cfg.baseUrl || AI_PRESETS.deepseek.baseUrl).trim().replace(/\/+$/, ""),
-    model: String(cfg.model || AI_PRESETS.deepseek.model).trim(),
+    preset,
+    baseUrl: String(cfg.baseUrl || AI_PRESETS[preset].baseUrl).trim().replace(/\/+$/, ""),
+    model: String(cfg.model || AI_PRESETS[preset].model).trim(),
     apiKey: String(cfg.apiKey || "").trim(),
   };
   globalThis.localStorage?.setItem(AI_CONFIG_KEY, JSON.stringify(next));
@@ -85,21 +98,22 @@ let cachedServerStatus = null;
 export async function getServerAiStatus(force = false) {
   if (cachedServerStatus && !force) return cachedServerStatus;
   if (typeof fetch !== "function" || !globalThis.location?.origin?.startsWith("http")) {
-    return { available: false, serverConfigured: false };
+    return { available: false, serverConfigured: false, provider: "gemini-api" };
   }
   try {
     const res = await fetch("/api/ai/status", { method: "GET" });
-    if (!res.ok) return { available: false, serverConfigured: false };
+    if (!res.ok) return { available: false, serverConfigured: false, provider: "gemini-api" };
     const data = await res.json();
     cachedServerStatus = {
       available: true,
       serverConfigured: Boolean(data.serverConfigured),
-      baseUrl: data.baseUrl || AI_PRESETS.deepseek.baseUrl,
-      model: data.model || AI_PRESETS.deepseek.model,
+      provider: data.provider || "gemini-api",
+      baseUrl: data.baseUrl || AI_PRESETS["gemini-cloud"].baseUrl,
+      model: data.model || AI_PRESETS["gemini-cloud"].model,
     };
     return cachedServerStatus;
   } catch {
-    return { available: false, serverConfigured: false };
+    return { available: false, serverConfigured: false, provider: "gemini-api" };
   }
 }
 
@@ -131,31 +145,61 @@ export function extractJson(raw) {
   throw new Error("未能从 AI 返回内容中解析出结构化 JSON，请再试一次。");
 }
 
-export async function chatJson({ messages, temperature = 0.3, maxTokens = 2000, configOverride } = {}) {
+export async function chatJson({ messages, temperature = 0.3, maxTokens = 2400, configOverride } = {}) {
   const cfg = configOverride || loadAiConfig();
   const server = await getServerAiStatus();
   const useProxy = server.available && (server.serverConfigured || hasLocalAiKey(cfg));
+  const presetInfo = AI_PRESETS[cfg.preset] || AI_PRESETS["gemini-cloud"];
+  const userHasExplicitOverride = Boolean(cfg.apiKey) || /127\.0\.0\.1|localhost/.test(cfg.baseUrl);
 
   let res;
   if (useProxy) {
+    const proxyPayload = {
+      messages,
+      temperature,
+      max_tokens: maxTokens,
+      jsonMode: true,
+    };
+    // Only forward custom client credentials/endpoint when user explicitly configured them;
+    // otherwise let Cloud Run Vertex AI / server-managed Gemini handle auth automatically.
+    if (userHasExplicitOverride) {
+      proxyPayload.apiKey = cfg.apiKey || undefined;
+      proxyPayload.baseUrl = cfg.baseUrl;
+      proxyPayload.model = cfg.model;
+      proxyPayload.provider = presetInfo.provider;
+    }
     res = await fetch("/api/ai/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-        jsonMode: true,
-        ...(cfg.apiKey || cfg.baseUrl !== AI_PRESETS.deepseek.baseUrl || cfg.model !== AI_PRESETS.deepseek.model
-          ? { apiKey: cfg.apiKey || undefined, baseUrl: cfg.baseUrl, model: cfg.model }
-          : {}),
-      }),
+      body: JSON.stringify(proxyPayload),
     });
   } else {
     if (!hasLocalAiKey(cfg)) {
-      throw new Error("尚未配置 DeepSeek API Key。请先前往「家长空间 → AI 引擎设置」填写密钥，或在项目根目录 .env 中配置 DEEPSEEK_API_KEY。");
+      throw new Error("尚未配置 Gemini API Key。请前往「家长空间 → AI 引擎」填写密钥，或部署至 Google Cloud Run 自动启用云端 Gemini。");
     }
     const base = cfg.baseUrl.replace(/\/+$/, "");
+    if (/generativelanguage\.googleapis\.com/i.test(base) || presetInfo.provider === "gemini-api") {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model || "gemini-2.5-flash")}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+      const systemParts = (messages || []).filter((m) => m.role === "system").map((m) => ({ text: String(m.content || "") }));
+      const contents = (messages || [])
+        .filter((m) => m.role !== "system")
+        .map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
+      const gBody = {
+        contents,
+        generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: "application/json" },
+      };
+      if (systemParts.length) gBody.systemInstruction = { parts: systemParts };
+      res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(gBody) });
+      const gData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = gData?.error?.message || `HTTP ${res.status}`;
+        throw new Error(`Gemini 请求失败：${detail}`);
+      }
+      const gText = (gData?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || "").join("").trim();
+      if (!gText) throw new Error("Gemini 接口返回缺少有效文本内容。");
+      return { json: extractJson(gText), model: cfg.model || "gemini-2.5-flash", usage: gData?.usageMetadata || null };
+    }
+
     const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
     const isReasoner = /reasoner/i.test(cfg.model);
     const body = {
@@ -175,13 +219,13 @@ export async function chatJson({ messages, temperature = 0.3, maxTokens = 2000, 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = data?.error?.message || data?.error || `HTTP ${res.status}`;
-    throw new Error(`DeepSeek 请求失败：${detail}`);
+    throw new Error(`AI 请求失败：${detail}`);
   }
   const content = data?.choices?.[0]?.message?.content;
   if (!content) throw new Error("AI 接口返回缺少有效文本内容。");
   return {
     json: extractJson(content),
-    model: data?.model || cfg.model,
+    model: data?.model || server.model || cfg.model,
     usage: data?.usage || null,
   };
 }

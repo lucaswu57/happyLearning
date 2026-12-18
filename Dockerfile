@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY index.html vite.config.js ./
+COPY index.html vite.config.js server-ai.mjs ./
 COPY public ./public
 COPY src ./src
 RUN npm run build
@@ -18,7 +18,7 @@ ENV NODE_ENV=production
 ENV PORT=8080
 
 COPY --from=builder /app/dist ./dist
-COPY server.mjs package.json ./
+COPY server.mjs server-ai.mjs package.json ./
 
 USER node
 EXPOSE 8080

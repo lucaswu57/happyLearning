@@ -24,11 +24,11 @@ export function renderStudioHome(p, ui = {}) {
         <div class="studio-hero-top">
           <div>
             <h2>${icon("sparkles")} 教材智能拆解（支持 PDF / 文本 / 一键示范）</h2>
-            <small>${aiReady ? "DeepSeek AI 引擎已就绪：支持将任意教材章节实时拆解为多模态知识点与变式题。" : "当前为离线示范模式：可直接点「加载本学段多模态示范包」体验全流程，或在「家长空间 → AI 引擎」填入 DeepSeek 密钥解锁任意教材拆解。"}</small>
+            <small>${aiReady ? "Google Gemini AI 引擎已就绪：支持将任意教材章节实时拆解为多模态知识点、3D 模型与变式题。" : "当前为离线示范模式：可直接点「一键加载示范包」体验全流程，或在「家长空间 → AI 引擎」配置 Gemini 密钥解锁任意教材拆解。"}</small>
           </div>
           <div class="actions">
             ${btn("studiosample", `一键加载示范包：${esc(samplePack.packTitle.slice(0, 14))}`, "sparkles", "primary")}
-            ${btn("gate", aiReady ? "AI 引擎设置" : "配置 DeepSeek 密钥", "settings")}
+            ${btn("gate", aiReady ? "AI 引擎设置" : "配置 Gemini 密钥", "settings")}
           </div>
         </div>
 
@@ -59,7 +59,7 @@ export function renderStudioHome(p, ui = {}) {
           </label>
           <div class="actions">
             ${btn("studiofilldemo", "填入示例教材文本", "lightbulb")}
-            <button class="btn primary" ${busy ? "disabled" : ""}>${icon("sparkles")}${busy ? "DeepSeek 正在多模态拆解教材…" : "DeepSeek AI 智能拆解为多模态知识点"}</button>
+            <button class="btn primary" ${busy ? "disabled" : ""}>${icon("sparkles")}${busy ? "Gemini AI 正在多模态拆解教材…" : "Gemini AI 智能拆解为多模态知识点"}</button>
           </div>
         </form>
       </section>
@@ -158,7 +158,7 @@ export function renderKnowledgePointView(p, kp, report, ui = {}) {
         </div>
         <div class="actions">
           ${kp.questions?.length ? btn(`studioquizkp:${kp.id}:balanced`, `立即自测（${Math.min(5, kp.questions.length)} 题）`, "play", "primary") : ""}
-          ${btn(`studiogenq:${kp.id}:balanced`, qBusy ? "DeepSeek 正在命题…" : "AI 生成 3 道均衡检验题", "sparkles", "", qBusy ? "disabled" : "")}
+          ${btn(`studiogenq:${kp.id}:balanced`, qBusy ? "Gemini AI 正在命题…" : "AI 生成 3 道均衡检验题", "sparkles", "", qBusy ? "disabled" : "")}
           ${btn(`studiogenq:${kp.id}:transfer`, qBusy ? "命题中…" : "AI 生成变式迁移题", "lightbulb", "", qBusy ? "disabled" : "")}
           ${btn(`studiogenq:${kp.id}:verify`, qBusy ? "命题中…" : "AI 生成防伪复测题", "shield-check", "", qBusy ? "disabled" : "")}
         </div>

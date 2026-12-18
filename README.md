@@ -61,12 +61,11 @@ npm run dev
 ```
 启动后按终端提示访问本地开发地址（默认 `http://localhost:5173`）。
 
-### 配置 DeepSeek AI 引擎（可选，不配置也可 100% 离线体验）
-支持两种方式启用 DeepSeek（以及魔搭 Qwen、本地 Ollama 等 OpenAI 兼容接口）：
-1. **推荐 · 服务端环境变量代理（密钥不暴露给浏览器）**：复制 [`.env.example`](./.env.example) 为 `.env`，填入 `DEEPSEEK_API_KEY=sk-...` 后重启 `npm run dev` 或 `npm run preview`，即可通过同源 `/api/ai/chat` 安全调用。
-2. **页面内配置**：进入「家长空间 → AI 引擎」，选择预设（默认 DeepSeek Chat）并填写 API Key，点击「测试 DeepSeek 连接」验证即可。
-
-配置完成后，可在「家长空间 → 教材书架」上传 PDF 或直接粘贴一段教材文本，点击「用 DeepSeek AI 生成互动关卡 / 交互微课」，并在「成长手册」一键生成本周 AI 成长诊断。
+### 配置 Gemini AI 引擎（Cloud Run 免密钥自动启用，本地亦可配置密钥）
+默认优先使用 **Google Gemini**（同时兼容 DeepSeek、魔搭 Qwen、本地 Ollama）：
+1. **推荐 · Google Cloud Run 原生 Vertex AI ADC（免 API Key，直接抵扣 GCP 额度）**：部署时注入环境变量 `GOOGLE_CLOUD_PROJECT=<你的项目ID>,GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_USE_ENTERPRISE=true`（项目开启 `aiplatform.googleapis.com`），所有访问者即可免配置开箱即用。
+2. **本地开发 `.env` 代理**：复制 [`.env.example`](./.env.example) 为 `.env`，填入 `GEMINI_API_KEY=...`（或 `DEEPSEEK_API_KEY=...`）后重启 `npm run dev` 或 `npm start`。
+3. **页面内自定义配置**：进入「家长空间 → AI 引擎」，切换模型预设并填写个人 API Key，点击「测试 Gemini / AI 连接」即可。
 
 ### 生产构建与本地运行生产服务
 ```bash

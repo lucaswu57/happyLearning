@@ -2,6 +2,7 @@ import http from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { executeAiChat, getAiServerStatus } from "./server-ai.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(root, "dist");
@@ -38,16 +39,9 @@ function sendJson(res, status, data) {
 }
 
 async function handleAi(req, res, pathname) {
-  const envKey = (process.env.DEEPSEEK_API_KEY || "").trim();
-  const envBase = (process.env.AI_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
-  const envModel = (process.env.AI_MODEL || "deepseek-chat").trim();
-
   if (pathname === "/api/ai/status" && req.method === "GET") {
-    return sendJson(res, 200, {
-      serverConfigured: Boolean(envKey),
-      baseUrl: envBase,
-      model: envModel,
-    });
+    const status = await getAiServerStatus(process.env);
+    return sendJson(res, 200, status);
   }
 
   if (pathname === "/api/ai/chat" && req.method === "POST") {
@@ -68,61 +62,8 @@ async function handleAi(req, res, pathname) {
       return sendJson(res, 400, { error: "无效的 JSON 请求体。" });
     }
 
-    const effectiveKey = String(payload.apiKey || envKey || "").trim();
-    const effectiveBase = String(payload.baseUrl || envBase).trim().replace(/\/+$/, "");
-    const effectiveModel = String(payload.model || envModel).trim();
-
-    if (!effectiveKey && !effectiveBase.includes("127.0.0.1") && !effectiveBase.includes("localhost")) {
-      return sendJson(res, 400, {
-        error: "尚未配置 DeepSeek API Key。请在 Cloud Run 环境变量中设置 DEEPSEEK_API_KEY，或在「家长空间 → AI 引擎设置」中填写。",
-      });
-    }
-
-    const endpoint = effectiveBase.endsWith("/chat/completions")
-      ? effectiveBase
-      : `${effectiveBase}/chat/completions`;
-
-    const isReasoner = /reasoner/i.test(effectiveModel);
-    const upstreamBody = {
-      model: effectiveModel,
-      messages: payload.messages || [],
-      max_tokens: payload.max_tokens || 2000,
-    };
-    if (!isReasoner) {
-      upstreamBody.temperature = payload.temperature ?? 0.3;
-      if (payload.jsonMode) {
-        upstreamBody.response_format = { type: "json_object" };
-      }
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 50000);
-    try {
-      const headers = { "Content-Type": "application/json" };
-      if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
-      const upstream = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(upstreamBody),
-        signal: controller.signal,
-      });
-      const text = await upstream.text();
-      res.writeHead(upstream.status, {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-      });
-      res.end(text);
-    } catch (err) {
-      sendJson(res, 502, {
-        error:
-          err?.name === "AbortError"
-            ? "连接 DeepSeek 超时，请稍后再试。"
-            : `调用 AI 接口失败：${err?.message || err}`,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    return;
+    const result = await executeAiChat(payload, process.env);
+    return sendJson(res, result.status, result.payload);
   }
 
   sendJson(res, 404, { error: "Not found" });

@@ -10,11 +10,11 @@ export function pagePreview(text, aiData = null){
   const aiCount = aiData?.games?.length || 0;
   const parts = [];
   if (games.length) parts.push(`内置模板：${games.map(k=>modes[k]).join('、')}`);
-  if (aiCount) parts.push(`DeepSeek AI 关卡：${aiData.games.map(g=>`${modes[g.type]}（${g.title}）`).join('、')}`);
+  if (aiCount) parts.push(`AI 关卡：${aiData.games.map(g=>`${modes[g.type]}（${g.title}）`).join('、')}`);
   const writtenCount = games.filter(hasWrittenQuestion).length + aiCount;
   return parts.length
     ? `发布后：亲子共读、${parts.join('；')}；共 ${writtenCount} 道图文题可用。`
-    : '发布后：仅亲子共读。点击下方「DeepSeek AI 生成互动关卡」，即可为任意教材页自动出关。';
+    : '发布后：仅亲子共读。点击下方「Gemini AI 生成互动关卡」，即可为任意教材页自动出关。';
 }
 function questionPreview(t,level){
   const [line,choices,i]=question(t);
@@ -27,7 +27,7 @@ export const sections = [
   ["compose", "pencil", "章节练习", "勾选章节，预览题目"],
   ["report", "notebook", "成长手册", "查看本周记录与 AI 成长诊断"],
   ["mistakes", "rotate-ccw", "错题本", "按来源回看作答"],
-  ["ai", "sparkles", "AI 引擎", "配置 DeepSeek 密钥与模型预设"],
+  ["ai", "sparkles", "AI 引擎", "Google Gemini 云端托管与自定义模型"],
   ["settings", "settings", "家庭设置", "管理档案和学习阶段"],
   ['family','users','家庭成员','添加孩子、切换学习档案'],
   ['pocket','bookmark','亲子纸条','收下的活动和家长观察'],
@@ -48,16 +48,22 @@ export function hub(p) {
 }
 export function aiSettingsPage(cfg, serverStatus, testState = {}) {
   const ready = serverStatus?.serverConfigured || hasLocalAiKey(cfg);
+  const providerLabel =
+    serverStatus?.provider === "gemini-vertex"
+      ? "Google Cloud Vertex AI / Gemini（云端免密钥）"
+      : serverStatus?.provider === "gemini-api"
+        ? "Google Gemini API（服务端托管）"
+        : "服务端托管 AI 引擎";
   return (
-    title("AI 引擎设置", "DeepSeek 与兼容大模型", "用于将任意教材页转为互动关卡/微课，以及生成个性化成长周报。") +
-    `<section class="sheet ai-status-card"><div class="ai-status-row">${icon(ready ? "shield-check" : "sparkles")}<div><b>${serverStatus?.serverConfigured ? "服务端 .env 已配置 DeepSeek 密钥" : ready ? "本机已配置 AI 引擎" : "当前处于纯离线模式"}</b><small>${serverStatus?.serverConfigured ? `当前默认通过本地开发代理安全调用（${esc(serverStatus.model || cfg.model)}），API Key 不暴露给浏览器。` : ready ? `当前接口：${esc(cfg.baseUrl)} · 模型：${esc(cfg.model)}` : "填写 DeepSeek API Key 或在根目录 .env 配置 DEEPSEEK_API_KEY 后即可开启 AI 出关与成长诊断。"}</small></div></div></section>` +
+    title("AI 引擎设置", "Google Gemini 与兼容大模型", "默认优先使用 Google Cloud Gemini，也兼容 Gemini API Key、DeepSeek、魔搭 Qwen 与本地 Ollama。") +
+    `<section class="sheet ai-status-card"><div class="ai-status-row">${icon(ready ? "shield-check" : "sparkles")}<div><b>${serverStatus?.serverConfigured ? `${providerLabel} 已就绪` : ready ? "本机已配置 AI 引擎" : "当前处于离线示范模式"}</b><small>${serverStatus?.serverConfigured ? `当前默认通过同源安全代理调用 ${esc(serverStatus.model || cfg.model)}，无需浏览器填写密钥。` : ready ? `当前接口：${esc(cfg.baseUrl)} · 模型：${esc(cfg.model)}` : "填写 Gemini API Key，或部署至 Google Cloud Run 启用 Vertex AI 即可自动开启全功能 AI。"}</small></div></div></section>` +
     `<form class="sheet" id="aiConfig">` +
     `<label>模型预设<select id="aiPreset" name="preset">${Object.entries(AI_PRESETS).map(([id, item]) => `<option value="${id}" ${cfg.preset === id ? "selected" : ""}>${esc(item.label)}</option>`).join("")}</select></label>` +
-    `<label>接口地址（Base URL）<input name="baseUrl" type="url" required value="${esc(cfg.baseUrl)}" placeholder="https://api.deepseek.com"></label>` +
-    `<label>模型名称（Model）<input name="model" required value="${esc(cfg.model)}" placeholder="deepseek-chat"></label>` +
-    `<label>API Key${serverStatus?.serverConfigured ? "（留空则直接使用服务端 .env 密钥）" : ""}<input name="apiKey" type="password" autocomplete="off" value="${esc(cfg.apiKey)}" placeholder="sk-..."></label>` +
-    `<small>密钥仅保存在当前浏览器本机存储中，不会上传到第三方托管服务器；切换到本地 Ollama 时可留空。</small>` +
-    `<div class="actions"><button class="btn primary">${icon("check")}保存配置</button>${btn("aitest", testState.busy ? "测试中…" : "测试 DeepSeek 连接", "sparkles", "", testState.busy ? "disabled" : "")}</div>` +
+    `<label>接口地址（Base URL）<input name="baseUrl" type="url" required value="${esc(cfg.baseUrl)}" placeholder="https://generativelanguage.googleapis.com"></label>` +
+    `<label>模型名称（Model）<input name="model" required value="${esc(cfg.model)}" placeholder="gemini-2.5-flash"></label>` +
+    `<label>API Key${serverStatus?.serverConfigured ? "（留空即直接使用云端托管 Gemini，免填密钥）" : ""}<input name="apiKey" type="password" autocomplete="off" value="${esc(cfg.apiKey)}" placeholder="AIza... 或 sk-..."></label>` +
+    `<small>密钥仅保存在当前浏览器本机存储中；在 Cloud Run 云端免密钥模式或本地 Ollama 模式下保持留空即可。</small>` +
+    `<div class="actions"><button class="btn primary">${icon("check")}保存配置</button>${btn("aitest", testState.busy ? "测试中…" : "测试 Gemini / AI 连接", "sparkles", "", testState.busy ? "disabled" : "")}</div>` +
     (testState.result ? `<p class="ai-test-result" role="status">${esc(testState.result)}</p>` : "") +
     `</form>`
   );
@@ -66,8 +72,8 @@ export function shelf(p, busy) {
   const demo = DEMO_TEXTBOOKS[p.stage] || DEMO_TEXTBOOKS.garden;
   return (
     title("教材书架", "我的教材") +
-    `<div class="sheet"><label>${icon("upload")} 导入有权使用的 PDF<input type="file" id="upload" accept=".pdf,application/pdf" ${busy ? "disabled" : ""}></label><small>本机读取文字层，每页可对照原文核对，并用 DeepSeek 一键转为互动关卡或微课。上限 50 MB、200 页。</small>${busy ? '<p role="status">解析中…</p>' : ""}</div>` +
-    `<form class="sheet ai-quick-form" id="quickText"><h2>${icon("sparkles")} 直接粘贴教材段落（快速 AI 体验）</h2><small>手头没有 PDF 时，可直接贴入一段课文、绘本或知识点，立刻用 DeepSeek 生成可玩活动。</small><label>教材标题<input name="title" maxlength="60" required placeholder="${esc(demo.title)}"></label><label>教材正文内容<textarea name="text" rows="4" maxlength="4000" required placeholder="粘贴任意一段教材内容…"></textarea></label><div class="actions">${btn("aidemo", "填入示例教材", "lightbulb")}<button class="btn primary">${icon("plus")}创建并去 AI 生成</button></div></form>` +
+    `<div class="sheet"><label>${icon("upload")} 导入有权使用的 PDF<input type="file" id="upload" accept=".pdf,application/pdf" ${busy ? "disabled" : ""}></label><small>本机读取文字层，每页可对照原文核对，并用 Gemini AI 一键转为互动关卡或微课。上限 50 MB、200 页。</small>${busy ? '<p role="status">解析中…</p>' : ""}</div>` +
+    `<form class="sheet ai-quick-form" id="quickText"><h2>${icon("sparkles")} 直接粘贴教材段落（快速 AI 体验）</h2><small>手头没有 PDF 时，可直接贴入一段课文、绘本或知识点，立刻用 Gemini AI 生成可玩活动。</small><label>教材标题<input name="title" maxlength="60" required placeholder="${esc(demo.title)}"></label><label>教材正文内容<textarea name="text" rows="4" maxlength="4000" required placeholder="粘贴任意一段教材内容…"></textarea></label><div class="actions">${btn("aidemo", "填入示例教材", "lightbulb")}<button class="btn primary">${icon("plus")}创建并去 AI 生成</button></div></form>` +
     [...stageBooks(p), ...(p.stage==='garden'?[builtIn]:[])]
       .map(
         (b) =>
@@ -84,16 +90,16 @@ export function unitPage(b, u, { aiBusy = false, aiLessons = [] } = {}) {
     const allStageLessons = [...lessons, ...aiLessons].filter(l=>l.stage===b.stage);
     const linkedAi = aiLessons.find(l=>l.id===u.aiLessonId || l.id===u.related);
     const aiPreview = linkedAi
-      ? `<div class="ai-preview-box"><b>${icon("sparkles")} 已生成 DeepSeek AI 微课：${esc(linkedAi.title)}</b><p>${esc(linkedAi.subject)} · ${esc(linkedAi.topic)} · 目标：${esc(linkedAi.goal)}</p><small>${linkedAi.steps.length} 步交互图解 · ${linkedAi.questions.length} 道带错因归因习题（发布后自动加入「${stages[b.stage][1]}」）</small></div>`
+      ? `<div class="ai-preview-box"><b>${icon("sparkles")} 已生成 AI 微课：${esc(linkedAi.title)}</b><p>${esc(linkedAi.subject)} · ${esc(linkedAi.topic)} · 目标：${esc(linkedAi.goal)}</p><small>${linkedAi.steps.length} 步交互图解 · ${linkedAi.questions.length} 道带错因归因习题（发布后自动加入「${stages[b.stage][1]}」）</small></div>`
       : "";
-    return title(esc(b.title),esc(u.title))+(b.textOnly ? "" : btn(`source:${b.id}:${u.page}`,'查看 PDF 原页','book-open'))+`<form class="sheet" id="unit"><label>章节名称<input name="title" value="${esc(u.title)}" required maxlength="90"></label><label>第 ${u.page} 页原文<textarea name="text" required maxlength="4000">${esc(u.text)}</textarea></label><div class="ai-action-bar">${btn("aigenunit", aiBusy ? "DeepSeek 正在生成微课…" : linkedAi ? "重新用 DeepSeek 生成微课" : "用 DeepSeek AI 生成交互微课与错因题", "sparkles", "", aiBusy ? "disabled" : "")}${btn("ai", "配置 AI", "settings", "link")}</div>${aiPreview}<label>拓展微课<select name="related"><option value="">仅阅读原文</option>${allStageLessons.map(l=>`<option value="${l.id}" ${u.related===l.id?'selected':''}>${l.ai ? "[AI] " : ""}${esc(l.subject)} · ${esc(l.title)}</option>`).join('')}</select></label><button class="btn primary">确认并开放阅读</button></form>`;
+    return title(esc(b.title),esc(u.title))+(b.textOnly ? "" : btn(`source:${b.id}:${u.page}`,'查看 PDF 原页','book-open'))+`<form class="sheet" id="unit"><label>章节名称<input name="title" value="${esc(u.title)}" required maxlength="90"></label><label>第 ${u.page} 页原文<textarea name="text" required maxlength="4000">${esc(u.text)}</textarea></label><div class="ai-action-bar">${btn("aigenunit", aiBusy ? "Gemini AI 正在生成微课…" : linkedAi ? "重新用 Gemini AI 生成微课" : "用 Gemini AI 生成交互微课与错因题", "sparkles", "", aiBusy ? "disabled" : "")}${btn("ai", "配置 AI", "settings", "link")}</div>${aiPreview}<label>拓展微课<select name="related"><option value="">仅阅读原文</option>${allStageLessons.map(l=>`<option value="${l.id}" ${u.related===l.id?'selected':''}>${l.ai ? "[AI] " : ""}${esc(l.subject)} · ${esc(l.title)}</option>`).join('')}</select></label><button class="btn primary">确认并开放阅读</button></form>`;
   }
   const aiPreview = u.ai?.games?.length
-    ? `<div class="ai-preview-box"><b>${icon("sparkles")} DeepSeek AI 已解析本页 · 目标：${esc(u.ai.goal)}</b><p>${esc(u.ai.storySummary)}</p><ul>${u.ai.games.map(g=>`<li><b>${esc(modes[g.type])} · ${esc(g.title)}</b>：${esc(g.instruction)}（选项：${g.items.map(esc).join(" / ")}）</li>`).join("")}</ul><small>线下亲子建议：${esc(u.ai.homeNote)}</small></div>`
+    ? `<div class="ai-preview-box"><b>${icon("sparkles")} Gemini AI 已解析本页 · 目标：${esc(u.ai.goal)}</b><p>${esc(u.ai.storySummary)}</p><ul>${u.ai.games.map(g=>`<li><b>${esc(modes[g.type])} · ${esc(g.title)}</b>：${esc(g.instruction)}（选项：${g.items.map(esc).join(" / ")}）</li>`).join("")}</ul><small>线下亲子建议：${esc(u.ai.homeNote)}</small></div>`
     : "";
   return (
     title(esc(b.title), esc(u.title)) +
-    `<section class="sheet">${cap("bookmark", `第 ${u.page} 页`)}${b.sample ? `<p>${esc(u.text)}</p>` : `${b.textOnly ? "" : btn(`source:${b.id}:${u.page}`, "查看 PDF 原页", "book-open")}<form id="unit"><label>活动名称<input name="title" value="${esc(u.title)}" required maxlength="90"></label><label>核对或补录该页的教材内容<textarea name="text" required maxlength="4000">${esc(u.text)}</textarea></label><div class="ai-action-bar">${btn("aigenunit", aiBusy ? "DeepSeek 正在出关…" : u.ai ? "重新用 DeepSeek 生成关卡" : "用 DeepSeek AI 生成互动关卡", "sparkles", "", aiBusy ? "disabled" : "")}${btn("ai", "配置 AI", "settings", "link")}</div>${aiPreview}<output id="unitPreview">${pagePreview(u.text, u.ai)}</output><p>确认后开放共读。与玩法模板匹配或经 AI 生成的内容可直接进入游戏屋及章节练习；修改正文会建立新的活动版本。</p><button class="btn primary">确认并发布</button></form>`}</section>`
+    `<section class="sheet">${cap("bookmark", `第 ${u.page} 页`)}${b.sample ? `<p>${esc(u.text)}</p>` : `${b.textOnly ? "" : btn(`source:${b.id}:${u.page}`, "查看 PDF 原页", "book-open")}<form id="unit"><label>活动名称<input name="title" value="${esc(u.title)}" required maxlength="90"></label><label>核对或补录该页的教材内容<textarea name="text" required maxlength="4000">${esc(u.text)}</textarea></label><div class="ai-action-bar">${btn("aigenunit", aiBusy ? "Gemini AI 正在出关…" : u.ai ? "重新用 Gemini AI 生成关卡" : "用 Gemini AI 生成互动关卡", "sparkles", "", aiBusy ? "disabled" : "")}${btn("ai", "配置 AI", "settings", "link")}</div>${aiPreview}<output id="unitPreview">${pagePreview(u.text, u.ai)}</output><p>确认后开放共读。与玩法模板匹配或经 AI 生成的内容可直接进入游戏屋及章节练习；修改正文会建立新的活动版本。</p><button class="btn primary">确认并发布</button></form>`}</section>`
   );
 }
 export function compose(p, bookId, draft) {
@@ -140,10 +146,10 @@ export function aiReportSection(p, a, b, aiBusy = false) {
   const reportKey = `${p.stage}/${a}_${b}`;
   const diag = p.aiReports?.[reportKey];
   return (
-    `<section class="sheet ai-report-card"><div class="ai-report-head"><h2>${icon("sparkles")} DeepSeek AI 成长诊断</h2><div class="actions">${btn("aireport", aiBusy ? "正在生成诊断…" : diag ? "刷新 AI 诊断" : "生成 AI 成长诊断", "sparkles", "primary", aiBusy ? "disabled" : "")}${btn("ai", "AI 设置", "settings", "link")}</div></div>` +
+    `<section class="sheet ai-report-card"><div class="ai-report-head"><h2>${icon("sparkles")} Gemini AI 成长诊断</h2><div class="actions">${btn("aireport", aiBusy ? "正在生成诊断…" : diag ? "刷新 AI 诊断" : "生成 AI 成长诊断", "sparkles", "primary", aiBusy ? "disabled" : "")}${btn("ai", "AI 设置", "settings", "link")}</div></div>` +
     (diag
-      ? `<p class="ai-headline"><b>${esc(diag.headline)}</b></p><div class="ai-diag-grid"><div><h3>做得很好</h3><ul>${diag.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div><div><h3>轻柔关注</h3><ul>${diag.focusAreas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div><h3>下周陪伴计划</h3><ul>${diag.nextWeekPlan.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="ai-parent-tip">${icon("house")} <b>5 分钟亲子小游戏：</b>${esc(diag.parentActivity)}</p><small>由 ${esc(diag.model || "DeepSeek")} 基于本周脱敏学习记录生成，仅供家庭陪伴参考。</small>`
-      : `<p>点击「生成 AI 成长诊断」，由 DeepSeek 结合本周打卡、作答轨迹与错因分布，为家长定制下周复习与亲子活动建议。</p>`) +
+      ? `<p class="ai-headline"><b>${esc(diag.headline)}</b></p><div class="ai-diag-grid"><div><h3>做得很好</h3><ul>${diag.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div><div><h3>轻柔关注</h3><ul>${diag.focusAreas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div><h3>下周陪伴计划</h3><ul>${diag.nextWeekPlan.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="ai-parent-tip">${icon("house")} <b>5 分钟亲子小游戏：</b>${esc(diag.parentActivity)}</p><small>由 ${esc(diag.model || "Gemini")} 基于本周脱敏学习记录生成，仅供家庭陪伴参考。</small>`
+      : `<p>点击「生成 AI 成长诊断」，由 Gemini AI 结合本周打卡、作答轨迹与错因分布，为家长定制下周复习与亲子活动建议。</p>`) +
     `</section>`
   );
 }

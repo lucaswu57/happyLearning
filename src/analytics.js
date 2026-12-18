@@ -218,13 +218,13 @@ export function renderAnalyticsDashboard(p, analytics, { subjectFilter = "", aiB
           <h2>${icon("map")} 知识点真实掌握热力矩阵</h2>
           <div class="actions">
             ${btn("anexportmd", "导出详细分析报告 (.md)", "upload")}
-            ${btn("anairun", aiBusy ? "DeepSeek 正在深度诊断…" : aiDiag ? "刷新 AI 深度学情诊断" : "生成 DeepSeek 深度学情诊断", "sparkles", "primary", aiBusy ? "disabled" : "")}
+            ${btn("anairun", aiBusy ? "Gemini AI 正在深度诊断…" : aiDiag ? "刷新 AI 深度学情诊断" : "生成 Gemini 深度学情诊断", "sparkles", "primary", aiBusy ? "disabled" : "")}
           </div>
         </div>
         ${
           aiDiag
             ? `<div class="ai-preview-box an-ai-diag">
-                <b>${icon("sparkles")} DeepSeek 深度学情诊断 · ${esc(aiDiag.headline)}</b>
+                <b>${icon("sparkles")} Gemini AI 深度学情诊断 · ${esc(aiDiag.headline)}</b>
                 <div class="ai-diag-grid">
                   <div><h3>已扎实掌握</h3><ul>${aiDiag.strengths.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
                   <div><h3>伪掌握与薄弱突破</h3><ul>${aiDiag.focusAreas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
