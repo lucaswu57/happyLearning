@@ -68,13 +68,26 @@ export function messagesToGeminiPayload(messages = [], { temperature = 0.3, maxT
 
   for (const m of messages || []) {
     const text = String(m?.content ?? "").trim();
-    if (!text) continue;
+    const images = Array.isArray(m?.images)
+      ? m.images.filter((img) => img && typeof img.data === "string" && img.data.trim())
+      : [];
+    if (!text && !images.length) continue;
     if (m.role === "system") {
-      systemParts.push({ text });
+      if (text) systemParts.push({ text });
     } else {
+      const parts = [];
+      for (const img of images) {
+        parts.push({
+          inlineData: {
+            mimeType: String(img.mimeType || "image/jpeg").trim(),
+            data: img.data.trim().replace(/^data:[^;]+;base64,/, ""),
+          },
+        });
+      }
+      if (text) parts.push({ text });
       contents.push({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text }],
+        parts,
       });
     }
   }

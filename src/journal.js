@@ -5,7 +5,7 @@ const labels={game:'玩游戏',picture:'读绘本',story:'学教材',quiz:'做�
 export const spots=['左边草坪','小路边','右边草坪','花坛旁','花园中央'];
 export const stickers={sprout:['小苗',2],flower:['小花',3],rabbit:['兔兔',5]};
 const label=k=>stickers[k]?.[0] || '纪念星';
-export function stickerGarden(p,offer,moving){
+export function stickerGarden(p,offer,moving,opts={}){
   const seeds=balance(p);
   const owns=k=>Object.hasOwn(p.stickers,k);
   const bed=`<div class="stickerbed">${Object.entries(p.stickers).map(([k,pos])=>`<button class="placed spot${pos}" data-act="move:${k}" aria-label="移动${label(k)}">${icon(k)}</button>`).join('')||'这里等着你的第一张贴纸'}</div>`;
@@ -16,7 +16,10 @@ export function stickerGarden(p,offer,moving){
   } else if(moving && owns(moving)){
     choices=`<section class="decision"><h3>把${label(moving)}放在哪里？</h3><div class="actions">${spots.map((name,i)=>btn('plant:'+i,name,i===p.stickers[moving]?'check':'sprout','',Object.entries(p.stickers).some(([k,n])=>k!==moving&&n===i)?'disabled':'' )).join('')}${btn('cancelsticker','先不移动','arrow-left')}</div></section>`;
   }
-  return title('花园地图','贴纸花园',`我的种子：${seeds} 颗`)+bed+choices+`<div class="menu-grid">${Object.entries(stickers).map(([k,[name,price]])=>tile(owns(k)?'move:'+k:'buy:'+k,k,name,owns(k)?'已拥有 · 换位置':`${price} 颗种子`)).join('')}</div>`;
+  const head = opts.embedded
+    ? `<div class="sheet sticker-embed-head"><h2>${icon('flower')} 贴纸花园 · 用小种子装扮草坪（当前 ${seeds} 颗种子）</h2><p>每次完成故事、微课或趣味闯关都能收获种子，点下方喜欢的贴纸种进草坪里吧！</p>${bed}${choices}<div class="menu-grid">${Object.entries(stickers).map(([k,[name,price]])=>tile(owns(k)?'move:'+k:'buy:'+k,k,name,owns(k)?'已拥有 · 换位置':`${price} 颗种子`)).join('')}</div></div>`
+    : title('花园地图','贴纸花园',`我的种子：${seeds} 颗`)+bed+choices+`<div class="menu-grid">${Object.entries(stickers).map(([k,[name,price]])=>tile(owns(k)?'move:'+k:'buy:'+k,k,name,owns(k)?'已拥有 · 换位置':`${price} 颗种子`)).join('')}</div>`;
+  return head;
 }
 export function footprints(p, selected){
   const today=dateKey(Date.now(),p.zone), records=p.records.filter(r=>r.stage==='garden');

@@ -49,8 +49,8 @@ async function handleAi(req, res, pathname) {
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 512 * 1024) {
-        return sendJson(res, 413, { error: "请求内容过大，请缩短教材文本后重试。" });
+      if (size > 6 * 1024 * 1024) {
+        return sendJson(res, 413, { error: "请求图片或内容过大（上限 6 MB），请压缩后重试。" });
       }
       chunks.push(chunk);
     }

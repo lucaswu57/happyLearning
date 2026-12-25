@@ -108,7 +108,7 @@ export function renderAnalyticsDashboard(p, analytics, { subjectFilter = "", aiB
 
   return `
     <div class="an-dash">
-      ${standalone ? title("AI LEARNING ANALYTICS / 详细学情分析", `${esc(p.nick)} 的真实掌握度驾驶舱`, `${analytics.stageName} · 区分「表面做对」与「真实掌握」，定位伪掌握与知识盲区`) : ""}
+      ${standalone ? title("详细学情分析", `${esc(p.nick)}的真实掌握度驾驶舱`, `${analytics.stageName} · 区分「表面做对」与「真实掌握」，定位伪掌握与知识盲区`) : ""}
 
       <section class="an-kpi-grid">
         <article class="an-kpi verified">

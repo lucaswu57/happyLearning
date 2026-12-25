@@ -16,9 +16,15 @@ function svgEsc(v) {
   );
 }
 
-function wrapText(str, maxPerLine = 9) {
+function wrapText(str, maxPerLine = 12) {
   const s = String(str || "").trim();
   if (s.length <= maxPerLine) return [s];
+  const splitIdx = s.slice(0, maxPerLine + 1).search(/[·，、/\s][^·，、/\s]*$/);
+  if (splitIdx >= 3 && splitIdx <= maxPerLine) {
+    const first = s.slice(0, splitIdx + 1).trim();
+    const rest = s.slice(splitIdx + 1).trim();
+    return [first, rest.length > maxPerLine ? `${rest.slice(0, maxPerLine - 1)}…` : rest];
+  }
   return [s.slice(0, maxPerLine), s.slice(maxPerLine, maxPerLine * 2) + (s.length > maxPerLine * 2 ? "…" : "")];
 }
 
@@ -38,15 +44,21 @@ export function renderAnimationSvg(kp, stepIndex = 0) {
       const x = cx + Math.cos(ang) * r;
       const y = cy + Math.sin(ang) * r;
       const active = i === idx;
+      const tagLines = wrapText(st.visualTag, 6);
       return `
         <g class="mm-anim-node ${active ? "is-active" : ""}">
-          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${active ? 28 : 21}" fill="${active ? "#f2bd5b" : "#fffdf5"}" stroke="${active ? "#b96a38" : "#6c8f7d"}" stroke-width="${active ? 3 : 2}"/>
-          <text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" font-size="${active ? 12 : 11}" font-weight="700" fill="#29403a">${svgEsc(st.visualTag.slice(0, 6))}</text>
+          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${active ? 32 : 24}" fill="${active ? "#f2bd5b" : "#fffdf5"}" stroke="${active ? "#b96a38" : "#6c8f7d"}" stroke-width="${active ? 3 : 2}"/>
+          ${tagLines
+            .map(
+              (ln, li) =>
+                `<text x="${x.toFixed(1)}" y="${(y + (tagLines.length === 1 ? 4 : li === 0 ? -2 : 11)).toFixed(1)}" text-anchor="middle" font-size="${active ? 11 : 10}" font-weight="700" fill="#29403a">${svgEsc(ln)}</text>`,
+            )
+            .join("")}
         </g>`;
     }).join("");
     const activeAng = -Math.PI / 2 + (idx / count) * Math.PI * 2;
-    const ox = cx + Math.cos(activeAng) * (r + 36);
-    const oy = cy + Math.sin(activeAng) * (r + 36);
+    const ox = cx + Math.cos(activeAng) * (r + 38);
+    const oy = cy + Math.sin(activeAng) * (r + 38);
     sceneBody = `
       <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#8ab09d" stroke-width="3" stroke-dasharray="8 6" class="mm-spin-ring"/>
       <circle cx="${cx}" cy="${cy}" r="30" fill="#e6f2e2" stroke="#5b8b6c" stroke-width="2"/>
@@ -64,37 +76,45 @@ export function renderAnimationSvg(kp, stepIndex = 0) {
       <line x1="76" y1="172" x2="${px.toFixed(1)}" y2="172" stroke="#6aa06e" stroke-width="2.5"/>
       <line x1="${px.toFixed(1)}" y1="172" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#d97157" stroke-width="2.5"/>
       <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="15" fill="#e5805d" stroke="#fffdf5" stroke-width="3" class="mm-bob"/>
-      <text x="${px.toFixed(1)}" y="${(py - 22).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="700" fill="#29403a">${svgEsc(cur.visualTag)}</text>
-      ${cur.metric ? `<rect x="406" y="22" width="166" height="32" rx="16" fill="#fffdf5" stroke="#5a88a8" stroke-width="1.5"/><text x="489" y="43" text-anchor="middle" font-size="12" font-weight="700" fill="#325b78">${svgEsc(cur.metric)}</text>` : ""}
+      <text x="${px.toFixed(1)}" y="${(py - 22).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="700" fill="#29403a">${svgEsc(cur.visualTag.slice(0, 18))}</text>
+      ${cur.metric ? `<rect x="386" y="22" width="186" height="32" rx="16" fill="#fffdf5" stroke="#5a88a8" stroke-width="1.5"/><text x="479" y="43" text-anchor="middle" font-size="12" font-weight="700" fill="#325b78">${svgEsc(cur.metric.slice(0, 16))}</text>` : ""}
     `;
   } else if (archetype === "compare") {
     sceneBody = `
-      <rect x="44" y="44" width="228" height="148" rx="18" fill="${idx === 0 ? "#fff5d8" : "#fffdf5"}" stroke="${idx === 0 ? "#d9923f" : "#b8c8bc"}" stroke-width="${idx === 0 ? 3 : 1.5}"/>
-      <rect x="328" y="44" width="228" height="148" rx="18" fill="${idx > 0 ? "#e2f0f5" : "#fffdf5"}" stroke="${idx > 0 ? "#4c7e9e" : "#b8c8bc"}" stroke-width="${idx > 0 ? 3 : 1.5}"/>
-      <text x="158" y="76" text-anchor="middle" font-size="13" font-weight="700" fill="#6b5125">${svgEsc(steps[0]?.title || "条件 A")}</text>
-      <text x="158" y="118" text-anchor="middle" font-size="19" font-weight="700" fill="#2c453e">${svgEsc(steps[0]?.visualTag || "现象")}</text>
-      <text x="158" y="152" text-anchor="middle" font-size="12" fill="#5e6d64">${svgEsc(steps[0]?.metric || "")}</text>
-      <text x="442" y="76" text-anchor="middle" font-size="13" font-weight="700" fill="#2d5a75">${svgEsc(cur.title)}</text>
-      <text x="442" y="118" text-anchor="middle" font-size="19" font-weight="700" fill="#2c453e">${svgEsc(cur.visualTag)}</text>
-      <text x="442" y="152" text-anchor="middle" font-size="12" fill="#5e6d64">${svgEsc(cur.metric || "")}</text>
+      <rect x="36" y="44" width="236" height="148" rx="18" fill="${idx === 0 ? "#fff5d8" : "#fffdf5"}" stroke="${idx === 0 ? "#d9923f" : "#b8c8bc"}" stroke-width="${idx === 0 ? 3 : 1.5}"/>
+      <rect x="328" y="44" width="236" height="148" rx="18" fill="${idx > 0 ? "#e2f0f5" : "#fffdf5"}" stroke="${idx > 0 ? "#4c7e9e" : "#b8c8bc"}" stroke-width="${idx > 0 ? 3 : 1.5}"/>
+      <text x="154" y="76" text-anchor="middle" font-size="13" font-weight="700" fill="#6b5125">${svgEsc((steps[0]?.title || "条件 A").slice(0, 15))}</text>
+      <text x="154" y="118" text-anchor="middle" font-size="17" font-weight="700" fill="#2c453e">${svgEsc((steps[0]?.visualTag || "现象").slice(0, 14))}</text>
+      <text x="154" y="152" text-anchor="middle" font-size="12" fill="#4e6157">${svgEsc((steps[0]?.metric || "").slice(0, 16))}</text>
+      <text x="446" y="76" text-anchor="middle" font-size="13" font-weight="700" fill="#2d5a75">${svgEsc(cur.title.slice(0, 15))}</text>
+      <text x="446" y="118" text-anchor="middle" font-size="17" font-weight="700" fill="#2c453e">${svgEsc(cur.visualTag.slice(0, 14))}</text>
+      <text x="446" y="152" text-anchor="middle" font-size="12" fill="#4e6157">${svgEsc((cur.metric || "").slice(0, 16))}</text>
       <path d="M 278 118 H 320 M 312 110 L 322 118 L 312 126" fill="none" stroke="#d97157" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" class="mm-pulse-dot"/>
     `;
   } else {
     const count = Math.max(1, steps.length);
-    const gap = count > 1 ? 430 / (count - 1) : 0;
+    const gap = count > 1 ? 416 / (count - 1) : 0;
     const cards = steps.map((st, i) => {
-      const x = count > 1 ? 85 + i * gap : 300;
+      const x = count > 1 ? 92 + i * gap : 300;
       const active = i === idx;
       const passed = i < idx;
-      const w = Math.min(126, Math.floor(460 / count));
+      const w = Math.min(164, Math.floor(500 / count));
+      const tagText = String(st.visualTag || "").slice(0, 15);
+      const metricText = String(st.metric || st.title || "").slice(0, 18);
+      const metricLines = wrapText(metricText, 13);
       return `
         <g>
-          ${i > 0 ? `<line x1="${(x - gap + w / 2 + 4).toFixed(1)}" y1="112" x2="${(x - w / 2 - 4).toFixed(1)}" y2="112" stroke="${i <= idx ? "#5c8f6e" : "#c5d1c6"}" stroke-width="3" stroke-dasharray="${i <= idx ? "" : "5 4"}"/>` : ""}
-          <rect x="${(x - w / 2).toFixed(1)}" y="${active ? 64 : 76}" width="${w}" height="${active ? 98 : 76}" rx="16" fill="${active ? "#fff4cf" : passed ? "#e4f2e2" : "#fffdf5"}" stroke="${active ? "#d98d41" : passed ? "#5f936a" : "#b9c7bc"}" stroke-width="${active ? 3 : 1.5}"/>
-          <circle cx="${x.toFixed(1)}" cy="${active ? 64 : 76}" r="13" fill="${active ? "#d97555" : passed ? "#5f936a" : "#90a69b"}"/>
-          <text x="${x.toFixed(1)}" y="${(active ? 68 : 80)}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${i + 1}</text>
-          <text x="${x.toFixed(1)}" y="${active ? 104 : 112}" text-anchor="middle" font-size="${active ? 14 : 12}" font-weight="700" fill="#27403a">${svgEsc(st.visualTag.slice(0, 8))}</text>
-          <text x="${x.toFixed(1)}" y="${active ? 132 : 134}" text-anchor="middle" font-size="11" fill="#596d62">${svgEsc((st.metric || st.title).slice(0, 10))}</text>
+          ${i > 0 ? `<line x1="${(x - gap + w / 2 + 3).toFixed(1)}" y1="114" x2="${(x - w / 2 - 3).toFixed(1)}" y2="114" stroke="${i <= idx ? "#5c8f6e" : "#c5d1c6"}" stroke-width="3" stroke-dasharray="${i <= idx ? "" : "5 4"}"/>` : ""}
+          <rect x="${(x - w / 2).toFixed(1)}" y="${active ? 60 : 70}" width="${w}" height="${active ? 108 : 88}" rx="16" fill="${active ? "#fff4cf" : passed ? "#e4f2e2" : "#fffdf5"}" stroke="${active ? "#d98d41" : passed ? "#5f936a" : "#b9c7bc"}" stroke-width="${active ? 3 : 1.5}"/>
+          <circle cx="${x.toFixed(1)}" cy="${active ? 60 : 70}" r="13" fill="${active ? "#d97555" : passed ? "#5f936a" : "#90a69b"}"/>
+          <text x="${x.toFixed(1)}" y="${active ? 64 : 74}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${i + 1}</text>
+          <text x="${x.toFixed(1)}" y="${active ? 98 : 104}" text-anchor="middle" font-size="${tagText.length > 9 ? 11.5 : active ? 13.5 : 12}" font-weight="700" fill="#27403a">${svgEsc(tagText)}</text>
+          ${metricLines
+            .map(
+              (ln, li) =>
+                `<text x="${x.toFixed(1)}" y="${(active ? 124 : 126) + li * 15}" text-anchor="middle" font-size="11" fill="#496055">${svgEsc(ln)}</text>`,
+            )
+            .join("")}
         </g>`;
     }).join("");
     sceneBody = cards;

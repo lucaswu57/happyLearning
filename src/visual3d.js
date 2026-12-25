@@ -380,16 +380,16 @@ export function mountScene3D(container, sceneRaw, options = {}) {
       <div class="v3d-controls">
         <div class="v3d-btn-group">
           <button type="button" class="btn quiet" data-v3d="toggle-play">${reduced ? "播放动效" : "暂停旋转"}</button>
-          <button type="button" class="btn quiet" data-v3d="view-iso">等轴测</button>
-          <button type="button" class="btn quiet" data-v3d="view-front">正视图</button>
-          <button type="button" class="btn quiet" data-v3d="view-top">俯视图</button>
+          <button type="button" class="btn quiet" data-v3d="view-iso">立体斜看</button>
+          <button type="button" class="btn quiet" data-v3d="view-front">正面看</button>
+          <button type="button" class="btn quiet" data-v3d="view-top">从上看</button>
           <button type="button" class="btn quiet" data-v3d="toggle-labels">隐藏标注</button>
-          <button type="button" class="btn quiet" data-v3d="toggle-wire">线框透视</button>
+          <button type="button" class="btn quiet" data-v3d="toggle-wire">透视内部</button>
           <button type="button" class="btn quiet" data-v3d="zoom-in">放大</button>
           <button type="button" class="btn quiet" data-v3d="zoom-out">缩小</button>
         </div>
         <label class="v3d-slider">
-          <span>结构拆解</span>
+          <span>拆开看看</span>
           <input type="range" min="0" max="100" value="0" data-v3d-explode>
           <output data-v3d-explode-val>0%</output>
         </label>
@@ -783,7 +783,7 @@ export function mountScene3D(container, sceneRaw, options = {}) {
       btn.textContent = state.showLabels ? "隐藏标注" : "显示标注";
     } else if (act === "toggle-wire") {
       state.wireframe = !state.wireframe;
-      btn.textContent = state.wireframe ? "实体着色" : "线框透视";
+      btn.textContent = state.wireframe ? "恢复实心" : "透视内部";
     } else if (act === "zoom-in") {
       state.zoom = clamp(state.zoom + 0.15, 0.55, 1.85);
     } else if (act === "zoom-out") {

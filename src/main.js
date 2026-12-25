@@ -66,6 +66,10 @@ import {
   AI_PRESETS,
   DEMO_TEXTBOOKS,
   SAMPLE_MULTIMODAL_PACKS,
+  OFFLINE_PHOTO_DEMO,
+  buildPhotoDemoForStage,
+  compressImageToBase64,
+  analyzeTextbookImage,
   loadAiConfig,
   saveAiConfig,
   getServerAiStatus,
@@ -97,6 +101,16 @@ import {
   exportAnalyticsMarkdown,
 } from './mastery.js';
 import { renderAnalyticsDashboard } from './analytics.js';
+import {
+  BUDDY_GUIDE_STEPS,
+  currentBuddyGuideText,
+  renderMedalsHub,
+} from './buddy.js';
+import {
+  toggleVoiceDictation,
+  stopVoiceDictation,
+  getVoiceDictationState,
+} from './voice-input.js';
 
 const root = document.querySelector("#app");
 let p = JSON.parse(localStorage.getItem(key) || "null");
@@ -129,11 +143,14 @@ let pageEdits=null;
 let songId='star',voiceBook='crow-water',voicePage=0,sampleURL='';
 let aiBusy=false, aiServer={available:false,serverConfigured:false}, aiTest={busy:false,result:''};
 let studioBusy=false, studioPdfPreview=null, studioDraftTitle='', studioDraftText='', studioDraftSubject='';
+let studioPhotoDraft=null, studioPhotoQuestion='', studioAskDraft='', feynmanDraft='';
+let voiceInlineTip=null;
 let activeKpId=null, studioQuiz=null, anSubject='';
 let mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:'',tutorHistory:[],tutorBusy:false};
 let kpQuizGenBusy=false, kpFeynmanBusy=false;
 let cleanup3D=null, mmAnimTimer=null;
 function stopStudioTimers(){
+  stopVoiceDictation();
   if(cleanup3D){cleanup3D();cleanup3D=null;}
   if(mmAnimTimer){clearInterval(mmAnimTimer);mmAnimTimer=null;}
   mmState.animPlaying=false;
@@ -200,17 +217,77 @@ function offlineFeynmanCheck(kp, explanation){
   return {
     score,
     verdict,
-    grasped:matchedNodes.length?matchedNodes.slice(0,3).map(n=>`准确涵盖了「${n.label}」相关要点`):['能用自己的语言尝试复述核心概念'],
-    missing:score>=85?[]:missingNodes.slice(0,2).map(n=>`可再补充说明「${n.label}」`),
-    feedback:score>=80?'（离线语义校验 · 配置 DeepSeek 可获深度逻辑批改）你的讲解逻辑清晰、覆盖了关键因果，已达到费曼自述高分标准！':'（离线语义校验 · 配置 DeepSeek 可获深度逻辑批改）你已经抓住了部分要点，试着结合核心条件与一个反例把因果讲得更完整！',
-    model:'离线语义检验',
+    grasped:matchedNodes.length?matchedNodes.slice(0,3).map(n=>`准确讲出了「${n.label}」的关键秘密`):['勇敢用自己的话讲出了核心想法'],
+    missing:score>=85?[]:missingNodes.slice(0,2).map(n=>`还可以顺便提一下「${n.label}」哦`),
+    feedback:score>=80?'太棒啦！小老师讲得清楚又有条理，关键秘密都抓住了，小芽给你鼓掌！':'讲得很勇敢哦！你已经说对了一部分，要是再结合一个生活里的小例子就更完美啦！',
+    model:'小芽离线倾听',
     day:dateKey(Date.now(),p.zone),
   };
 }
 function offlineTutorReply(kp, q){
-  if(/坑|错|易错/.test(q))return {answer:`这个知识点最常见的避坑点：${(kp.pitfalls||[]).join('；')||'注意不要混淆概念前提条件。'}`,followUp:'你能自己编一道容易踩坑的小题吗？',model:'离线知识点助教'};
-  if(/例|生活/.test(q))return {answer:`生活类比：${kp.analogy||kp.summary}`,followUp:'你在生活中还见过哪些类似的例子？',model:'离线知识点助教'};
-  return {answer:`核心本质：${kp.summary}${kp.keyFormula?` 关键规律：${kp.keyFormula}。`:''}（配置 DeepSeek API Key 后可支持无限自由追问与分步推导。）`,followUp:'用一句话复述刚才最核心的因果关系试试看？',model:'离线知识点助教'};
+  if(/坑|错|易错/.test(q))return {answer:`小芽提醒你最容易踩的小陷阱是：${(kp.pitfalls||[]).join('；')||'注意看清条件再动笔哦。'}`,followUp:'你能自己出个小问题考考爸爸妈妈吗？',model:'小芽离线助教'};
+  if(/例|生活/.test(q))return {answer:`举个身边的例子：${kp.analogy||kp.summary}`,followUp:'你在家里或公园里还见过类似的现象吗？',model:'小芽离线助教'};
+  return {answer:`记住这个小秘密：${kp.summary}${kp.keyFormula?` 口诀：${kp.keyFormula}。`:''}`,followUp:'试着用你自己的话讲给小芽听听看？',model:'小芽离线助教'};
+}
+async function answerCuriosityQuestion(rawQ){
+  const q=String(rawQ||'').trim();
+  if(!q||studioBusy)return;
+  const aiReady=aiServer.serverConfigured||hasLocalAiKey(loadAiConfig());
+  studioBusy=true;
+  message=aiReady?'小芽正在为你把这个问题变成动态动画与 3D 模型…':'小芽正在从魔法宝盒里为你挑出动画与 3D 模型…';
+  draw();
+  try{
+    let targetKp=null;
+    let replyText='';
+    if(aiReady){
+      const res=await decomposeTextbook({
+        title:q.slice(0,24),
+        text:`孩子提出了一个好奇心问题：「${q}」。请围绕这个问题背后的核心科学/数学/生活原理，用生动直观的童趣类比讲清楚，并拆解为 1 个高质量多模态知识点（含动画、图解、3D 立体模型与 3 道趣味闯关题）。`,
+        stage:p.stage,
+      });
+      targetKp=res.knowledgePoints[0];
+      replyText=`你问的「${q}」真是个好问题！${targetKp.summary} 就像${targetKp.analogy}`;
+    }else{
+      if(/彩虹|色散|七色/.test(q)){
+        const demoRes=buildPhotoDemoForStage(p.stage);
+        targetKp=demoRes.knowledgePoint;
+        replyText=demoRes.tutorReply;
+      }else{
+        const matchLesson=curriculum(p).find(l=>
+          (/分数|面包/.test(q)&&l.id==='fraction')||
+          (/影|太阳/.test(q)&&l.id==='shadow')||
+          (/杠杆|省力/.test(q)&&l.id==='lever')||
+          (/正弦|三角/.test(q)&&l.id==='sine-wave'),
+        );
+        if(matchLesson){
+          targetKp=lessonToKnowledgePoint(matchLesson);
+        }else{
+          const pack=SAMPLE_MULTIMODAL_PACKS[p.stage]||SAMPLE_MULTIMODAL_PACKS.primary;
+          targetKp=structuredClone(pack.knowledgePoints[0]);
+        }
+        replyText=`你问「${q}」，小芽特别喜欢爱动脑筋的你！${targetKp.summary} ${targetKp.analogy}`;
+      }
+    }
+    targetKp.photoReply=replyText;
+    targetKp.photoFollowUp='看完下面的动画和 3D 模型后，你能当一回小老师讲给小芽听吗？';
+    const st=studioState(p);
+    st.points=st.points.filter(x=>x.id!==targetKp.id);
+    st.points.unshift(targetKp);
+    const today=dateKey(Date.now(),p.zone);
+    (p.dailyFlags??={})[today]={...(p.dailyFlags?.[today]||{}),watch:true};
+    studioAskDraft='';
+    save();
+    activeKpId=targetKp.id;
+    mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:targetKp.diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+    message=`小芽已经为你的提问「${q.slice(0,18)}」变出了动画、图解与 3D 模型！`;
+    go('kpview');
+    speak(replyText);
+  }catch(err){
+    message=String(err.message||err);
+  }finally{
+    studioBusy=false;
+    if(page!=='kpview')draw();
+  }
 }
 const voiceKey=()=>voiceBook+'/'+(voicePage+1);
 function tell(s,restart=false){window.speechSynthesis?.cancel();return readPage(p,s,{restart,status:t=>{const label=root.querySelector('#voiceStatus');if(label)label.textContent=t;}});}
@@ -221,6 +298,7 @@ function adoptChild(next){
   bookId=builtIn.id;unitId=null;week=0;filter=statusFilter=unitFilter='';
   schoolTab='lessons';lessonId=null;subjectFilter=causeFilter='';shelfFilter='all';
   activeKpId=null;studioQuiz=null;anSubject='';studioPdfPreview=null;
+  studioPhotoDraft=null;studioPhotoQuestion='';studioAskDraft='';feynmanDraft='';
   go(p?'home':'entry');
 }
 function lastBookmark(){
@@ -297,10 +375,12 @@ function speak(text) {
   }
 }
 function go(dest) {
+  stopVoiceDictation();
+  voiceInlineTip=null;
   root.querySelector('.dance-media')?.pause();
   if(sampleURL){URL.revokeObjectURL(sampleURL);sampleURL='';}
   tick();
-  if(dest!=='stickers') offer=moving=null;
+  if(dest!=='stickers' && !(dest==='home' && schoolTab==='medals')) offer=moving=null;
   if(dest!=='footprints') journalDay='';
   if(!['source','unit'].includes(dest)) pageEdits=null;
   stopChime();
@@ -312,7 +392,7 @@ function go(dest) {
   if (
     p &&
     p.stage !== "garden" &&
-    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai", "kpview", "studioquiz", "analytics", "studio"].includes(dest)
+    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai", "kpview", "studioquiz", "analytics", "studio", "stickers"].includes(dest)
   )
     dest = "home";
   if (parents.includes(dest) && !adult) dest = "gate";
@@ -521,6 +601,8 @@ function content() {
             cause:causeFilter,
             anSubject,
             aiBusy,
+            offer,
+            moving,
             studioUi:{
               busy:studioBusy,
               aiServerConfigured:aiServer.serverConfigured,
@@ -528,6 +610,11 @@ function content() {
               draftTitle:studioDraftTitle,
               draftText:studioDraftText,
               draftSubject:studioDraftSubject,
+              photoDraft:studioPhotoDraft,
+              photoQuestion:studioPhotoQuestion,
+              askDraft:studioAskDraft,
+              voiceState:getVoiceDictationState(),
+              voiceTip:voiceInlineTip,
             },
           });
     case "studio":
@@ -539,13 +626,18 @@ function content() {
         draftTitle:studioDraftTitle,
         draftText:studioDraftText,
         draftSubject:studioDraftSubject,
+        photoDraft:studioPhotoDraft,
+        photoQuestion:studioPhotoQuestion,
+        askDraft:studioAskDraft,
+        voiceState:getVoiceDictationState(),
+        voiceTip:voiceInlineTip,
       });
     case "kpview":{
       const kp=findKp(activeKpId);
-      if(!kp)return title("AI 教材工坊","找不到该知识点")+btn(p.stage==='garden'?'studio':'schooltab:studio','返回工坊','arrow-left');
+      if(!kp)return title("拍课本问小芽","找不到该知识卡片")+btn(p.stage==='garden'?'studio':'schooltab:studio','返回拍课本问小芽','arrow-left');
       const st=studioState(p);
       const rep=analyzeKnowledgePoint(kp,st.attempts,st.feynman[kp.id]||[],dateKey(Date.now(),p.zone));
-      return renderKnowledgePointView(p,kp,rep,{mm:mmState,quizGenBusy:kpQuizGenBusy,feynmanBusy:kpFeynmanBusy});
+      return renderKnowledgePointView(p,kp,rep,{mm:mmState,quizGenBusy:kpQuizGenBusy,feynmanBusy:kpFeynmanBusy,feynmanDraft,voiceState:getVoiceDictationState(),voiceTip:voiceInlineTip});
     }
     case "studioquiz":
       return renderStudioQuizView(p,studioQuiz);
@@ -582,13 +674,14 @@ function content() {
     case "reviews":
     case "mistakes":
       return reviews(page === "mistakes");
-    case "stickers": return stickerGarden(p,offer,moving);
+    case "stickers": return renderMedalsHub(p, stickerGarden(p,offer,moving,{embedded:true}));
     case "footprints": return footprints(p,journalDay);
     case "gate":
-      return (
-        title("家庭管理", "请家长来开门") +
-        `<form class="sheet" id="gate"><label>输入建档时设置的 4 位 PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label><button class="btn primary">进入家长空间</button></form>`
-      );
+      return !p.pin
+        ? title("家庭管理", "首次进入家长空间", "请设置 4 位数字密码，保护教材与学习分析") +
+            `<form class="sheet" id="setupPin"><label>设置 4 位数字家长密码<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="如：2468"></label><small>密码仅保存在当前浏览器，设置后可直接进入家长空间与 AI 学情分析大屏。</small><button class="btn primary">${icon("lock-keyhole")}保存密码并进入家长空间</button></form>`
+        : title("家庭管理", "请家长来开门") +
+            `<form class="sheet" id="gate"><label>输入建档时设置的 4 位 PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label><button class="btn primary">进入家长空间</button></form>`;
     case "parent":
       return hub(p);
     case "shelf":
@@ -629,7 +722,7 @@ function draw() {
   document.body.dataset.motion = p?.settings.motion === false ? "off" : "on";
   const isParent = parents.includes(page);
   root.innerHTML =
-    header(p, page === "picture" ? "play" : page) +
+    header(p, page === "picture" ? "play" : page, isParent) +
     (page === "entry"
       ? entry()
       : page === "profile"
@@ -693,6 +786,185 @@ async function act(action) {
     const next=siblings(p).find(c=>c.id===id);
     if(next){switchChild(p,next);adoptChild(next);}return;
   }
+  if(cmd==='quickstart' && Object.hasOwn(stages,id)){
+    const next=makeProfile('小芽伙伴','rabbit',id,'');
+    next.salt=randomId();
+    next.onboarded=false;
+    next.guideStep=0;
+    p=next;
+    active=result=draft=pageEdits=null; adult=paused=false;
+    bookId=builtIn.id; unitId=null; week=0; filter=statusFilter=unitFilter='';
+    schoolTab='lessons'; lessonId=null; subjectFilter=causeFilter=''; shelfFilter='all';
+    activeKpId=null; studioQuiz=null; anSubject=''; studioPdfPreview=null;
+    studioPhotoDraft=null; studioPhotoQuestion=''; studioAskDraft=''; feynmanDraft='';
+    save();
+    go('home');
+    speak(`嗨，小芽伙伴！欢迎来到${stages[id][1]}，点一下卡片，小芽陪你一起玩动画和趣味闯关！`);
+    return;
+  }
+  if(cmd==='buddyspeak' && p){
+    speak(currentBuddyGuideText(p));
+    return;
+  }
+  if(cmd==='buddynext' && p){
+    const nextStep=(Number(p.guideStep)||0)+1;
+    if(nextStep>=BUDDY_GUIDE_STEPS.length){
+      p.onboarded=true;
+    }else{
+      p.guideStep=nextStep;
+    }
+    save(); draw();
+    if(!p.onboarded)speak(currentBuddyGuideText(p));
+    return;
+  }
+  if(cmd==='buddydismiss' && p){
+    p.onboarded=true;
+    save(); draw();
+    return;
+  }
+  if(cmd==='adventurewatch' && p){
+    const today=dateKey(Date.now(),p.zone);
+    (p.dailyFlags??={})[today]={...(p.dailyFlags?.[today]||{}),watch:true};
+    const kps=stageKnowledgePoints(p);
+    if(kps.length){
+      save();
+      activeKpId=kps[0].id;
+      mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:kps[0].diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+      go('kpview');
+      return;
+    }
+    const ls=curriculum(p);
+    if(ls.length){
+      lessonId=ls[0].id;
+      beginLesson(p,ls[0],false);
+      save();
+      go('lesson');
+      return;
+    }
+    save();
+    await act('studiosample');
+    return;
+  }
+  if(cmd==='adventurequiz' && p){
+    let kps=stageKnowledgePoints(p);
+    if(!kps.length){
+      const pack=SAMPLE_MULTIMODAL_PACKS[p.stage]||SAMPLE_MULTIMODAL_PACKS.primary;
+      const st=studioState(p);
+      for(const kp of pack.knowledgePoints){
+        if(!st.points.some(x=>x.id===kp.id))st.points.unshift(structuredClone(kp));
+      }
+      save();
+      kps=stageKnowledgePoints(p);
+    }
+    if(kps.length){
+      startStudioQuizForKp(kps[0],'balanced');
+      return;
+    }
+  }
+  if(cmd==='adventurefeynman' && p){
+    let kps=stageKnowledgePoints(p);
+    if(!kps.length){
+      const pack=SAMPLE_MULTIMODAL_PACKS[p.stage]||SAMPLE_MULTIMODAL_PACKS.primary;
+      const st=studioState(p);
+      for(const kp of pack.knowledgePoints){
+        if(!st.points.some(x=>x.id===kp.id))st.points.unshift(structuredClone(kp));
+      }
+      save();
+      kps=stageKnowledgePoints(p);
+    }
+    if(kps.length){
+      activeKpId=kps[0].id;
+      mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:kps[0].diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+      go('kpview');
+      setTimeout(()=>{
+        const box=root.querySelector('#littleTeacherBox');
+        box?.scrollIntoView({behavior:'smooth',block:'center'});
+        root.querySelector('#feynmanInput')?.focus();
+      },60);
+      return;
+    }
+  }
+  if(cmd==='studiophotoclear'){
+    studioPhotoDraft=null; studioPhotoQuestion=''; draw(); return;
+  }
+  if(cmd==='studiophotodemo'){
+    const demoRes=buildPhotoDemoForStage(p.stage);
+    const st=studioState(p);
+    st.points=st.points.filter(x=>x.id!==demoRes.knowledgePoint.id);
+    st.points.unshift(demoRes.knowledgePoint);
+    p.photoCount=(Number(p.photoCount)||0)+1;
+    const today=dateKey(Date.now(),p.zone);
+    (p.dailyFlags??={})[today]={...(p.dailyFlags?.[today]||{}),watch:true};
+    save();
+    activeKpId=demoRes.knowledgePoint.id;
+    mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:demoRes.knowledgePoint.diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
+    message='小芽看完示例课本《雨后彩虹的秘密》啦！先听听启发线索，再点开动画、图解和 3D 水滴模型玩一玩吧！';
+    go('kpview');
+    speak(demoRes.tutorReply);
+    return;
+  }
+  if(cmd==='studiospeakreply' && page==='kpview'){
+    const kp=findKp(activeKpId);
+    const reply=kp?.tutorReply||kp?.photoReply;
+    if(reply)speak(`${reply} ${kp.photoFollowUp||''}`);
+    return;
+  }
+  if(cmd==='feynmanspeak' && page==='kpview'){
+    const kp=findKp(activeKpId);
+    const latest=kp ? (studioState(p).feynman[kp.id]||[]).at(-1) : null;
+    if(latest?.feedback)speak(`小老师讲得真棒，拿到了 ${latest.score} 分！${latest.feedback}`);
+    return;
+  }
+  if(cmd==='feynmanchip' && page==='kpview'){
+    const area=root.querySelector('#feynmanInput');
+    const cur=area ? area.value : feynmanDraft;
+    const sep=cur && !/[，。！？\s]$/.test(cur) ? '，' : '';
+    const nextVal=(cur + sep + id).slice(0,800);
+    feynmanDraft=nextVal;
+    if(area){area.value=nextVal;area.focus();}
+    return;
+  }
+  if(cmd==='studiomic'){
+    const target=id||'ask';
+    if(target==='ask')studioAskDraft=root.querySelector('#studioAskInput')?.value??studioAskDraft;
+    if(target==='photo')studioPhotoQuestion=root.querySelector('#studioPhotoQuestion')?.value??studioPhotoQuestion;
+    if(target==='feynman')feynmanDraft=root.querySelector('#feynmanInput')?.value??feynmanDraft;
+    toggleVoiceDictation({
+      target,
+      onText:(txt)=>{
+        voiceInlineTip={target,listening:true,text:`已听清：「${txt}」`};
+        if(target==='ask'){
+          studioAskDraft=txt;
+          const el=root.querySelector('#studioAskInput');
+          if(el)el.value=txt;
+        }else if(target==='photo'){
+          studioPhotoQuestion=txt;
+          const el=root.querySelector('#studioPhotoQuestion');
+          if(el)el.value=txt;
+        }else if(target==='feynman'){
+          feynmanDraft=txt;
+          const el=root.querySelector('#feynmanInput');
+          if(el)el.value=txt;
+        }
+      },
+      onState:(active)=>{
+        if(active)voiceInlineTip={target,listening:true,text:'小芽正在听你说，说完停一下或再次点击即可…'};
+        else if(voiceInlineTip?.listening)voiceInlineTip=null;
+        draw();
+      },
+      onError:(msg)=>{
+        voiceInlineTip={target,listening:false,text:msg};
+        message=msg;
+        draw();
+      },
+    });
+    return;
+  }
+  if(cmd==='studiocuriosity' && id){
+    studioAskDraft=id;
+    await answerCuriosityQuestion(id);
+    return;
+  }
   if(cmd==='studio'||cmd==='analytics'){go(cmd);return;}
   if(cmd==='studiosample'){
     const pack=SAMPLE_MULTIMODAL_PACKS[p.stage]||SAMPLE_MULTIMODAL_PACKS.primary;
@@ -701,10 +973,12 @@ async function act(action) {
     for(const kp of pack.knowledgePoints){
       if(!st.points.some(x=>x.id===kp.id)){st.points.unshift(structuredClone(kp));added++;}
     }
+    const today=dateKey(Date.now(),p.zone);
+    (p.dailyFlags??={})[today]={...(p.dailyFlags?.[today]||{}),watch:true};
     save();
     activeKpId=pack.knowledgePoints[0].id;
     mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:pack.knowledgePoints[0].diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
-    message=added?`已加载「${pack.packTitle}」（含动态动画、概念图解、3D 模型与多维真掌握题）！`:`已为你打开示范知识点「${pack.knowledgePoints[0].title}」。`;
+    message=added?`已打开示范宝盒「${pack.packTitle}」（含动态动画、概念图解、3D 模型与趣味闯关题）！`:`已为你打开宝盒卡片「${pack.knowledgePoints[0].title}」。`;
     go('kpview');
     return;
   }
@@ -726,6 +1000,8 @@ async function act(action) {
   if(cmd==='lessonmm'){
     const kp=ensureKpInStudio('lesson-kp-'+id);
     if(!kp)return;
+    p.viewed3dCount=(Number(p.viewed3dCount)||0)+1;
+    save();
     activeKpId=kp.id;
     mmState={mode:'3d',animStep:0,animPlaying:false,selectedNodeId:kp.diagram?.nodes?.[0]?.id||'',tutorHistory:[],tutorBusy:false};
     go('kpview');
@@ -789,6 +1065,10 @@ async function act(action) {
   if(cmd==='mmmode' && page==='kpview'){
     stopStudioTimers();
     mmState.mode=id;
+    if(id==='3d'){
+      p.viewed3dCount=(Number(p.viewed3dCount)||0)+1;
+      save();
+    }
     draw();return;
   }
   if(cmd==='mmanimstep' && page==='kpview'){
@@ -864,10 +1144,10 @@ async function act(action) {
       const day=dateKey(Date.now(),p.zone);
       const entry={
         id:randomId(),
-        kpId:q.kpId||studioQuiz.kpId,
+        kpId:studioQuiz.kpId||q.kpId,
         kpTitle:studioQuiz.title,
         stage:p.stage,
-        subject:findKp(q.kpId||studioQuiz.kpId)?.subject||'综合',
+        subject:findKp(studioQuiz.kpId||q.kpId)?.subject||'综合',
         dimension:q.dimension,
         correct,
         answer:studioQuiz.selection,
@@ -892,6 +1172,13 @@ async function act(action) {
         studioQuiz.startedAt=Date.now();
       }else{
         studioQuiz.done=true;
+        const day=dateKey(Date.now(),p.zone);
+        const seedKey=`studioquiz/${p.stage}/${day}`;
+        if(!p.ledger[seedKey]){
+          p.ledger[seedKey]={title:`趣味闯关 · ${studioQuiz.title}`,day,amount:2,stage:p.stage};
+          studioQuiz.earnedSeeds=2;
+          save();
+        }
       }
       draw();window.scrollTo(0,0);return;
     }
@@ -1405,7 +1692,7 @@ async function act(action) {
     else if(balance(p)<stickers[id][1]) message=`还差 ${stickers[id][1]-balance(p)} 颗种子。`;
     else offer=id;
   } else if(cmd === 'cancelsticker') { offer=moving=null;
-  } else if(cmd === 'exchange' && page==='stickers' && offer===id) {
+  } else if(cmd === 'exchange' && (page==='stickers' || (page==='home' && schoolTab==='medals')) && offer===id) {
     offer=null;
     if (!(id in p.stickers) && balance(p)>=stickers[id][1]) {
       p.ledger["sticker/" + id] = {
@@ -1501,6 +1788,17 @@ async function submit(form) {
       const next=makeProfile(field('nick'),'rabbit',field('stage'),p.pin);next.salt=p.salt;
       switchChild(p,next);adoptChild(next);break;
     }
+    case "setupPin": {
+      const pin = field("pin");
+      if (!/^[0-9]{4}$/.test(pin)) throw Error("请输入 4 位数字密码。");
+      p.salt = p.salt || randomId();
+      p.pin = await digestPin(pin, p.salt);
+      adult = true;
+      save();
+      message = "家长密码已设置好啦！";
+      go("parent");
+      break;
+    }
     case "gate":
       if ((await digestPin(field("pin"), p.salt)) !== p.pin)
         throw Error("PIN 没有对上，请家长再试一次。");
@@ -1571,23 +1869,77 @@ async function submit(form) {
       }
       break;
     }
+    case "studioPhotoForm": {
+      if (studioBusy) return;
+      if (!studioPhotoDraft?.data) throw Error("请先选择或拍摄一张课本照片。");
+      const q = field("question");
+      studioPhotoQuestion = q;
+      const aiReady = aiServer.serverConfigured || hasLocalAiKey(loadAiConfig());
+      studioBusy = true;
+      message = aiReady
+        ? "小芽正在仔细看你的课本照片，准备启发线索、动态动画与 3D 模型…"
+        : "正在用离线识图引擎为你生成多模态动画与 3D 演示…";
+      draw();
+      try {
+        const res = aiReady
+          ? await analyzeTextbookImage({ image: studioPhotoDraft, question: q, stage: p.stage })
+          : buildPhotoDemoForStage(p.stage);
+        if (studioPhotoDraft?.dataUrl) {
+          res.knowledgePoint.sourceImage = studioPhotoDraft.dataUrl;
+        }
+        res.knowledgePoint.tutorReply = res.tutorReply;
+        res.knowledgePoint.photoReply = res.tutorReply;
+        const st = studioState(p);
+        st.points = st.points.filter((x) => x.id !== res.knowledgePoint.id);
+        st.points.unshift(res.knowledgePoint);
+        p.photoCount = (Number(p.photoCount) || 0) + 1;
+        const today = dateKey(Date.now(), p.zone);
+        (p.dailyFlags ??= {})[today] = { ...(p.dailyFlags?.[today] || {}), watch: true };
+        studioPhotoDraft = null;
+        studioPhotoQuestion = "";
+        save();
+        activeKpId = res.knowledgePoint.id;
+        mmState = { mode: "animation", animStep: 0, animPlaying: false, selectedNodeId: res.knowledgePoint.diagram?.nodes?.[0]?.id || "", tutorHistory: [], tutorBusy: false };
+        message = aiReady
+          ? `小芽（${res.model}）已看懂照片，为你生成了启发讲解、动画、图解与 3D 模型！`
+          : "当前未配置云端密钥，小芽已用《雨后彩虹》示例为你展示识图变 3D 动画全流程（在家长空间填入 Gemini 密钥即可识别任意照片）！";
+        go("kpview");
+        speak(res.tutorReply);
+      } finally {
+        studioBusy = false;
+        if (page !== "kpview") draw();
+      }
+      break;
+    }
+    case "studioQuickAskForm": {
+      if (studioBusy) return;
+      const q = field("question");
+      if (!q) throw Error("请先输入或说出你想问小芽的问题哦。");
+      studioAskDraft = q;
+      await answerCuriosityQuestion(q);
+      break;
+    }
     case "feynmanForm": {
       const kpId = form.dataset.kp || activeKpId;
       const kp = ensureKpInStudio(kpId);
       const explanation = field("explanation");
-      if (!kp || explanation.length < 6 || kpFeynmanBusy) throw Error("请至少写 6 个字讲出你的理解。");
+      if (!kp || explanation.length < 6 || kpFeynmanBusy) throw Error("请至少说或写 6 个字，把你的想法讲给小芽听哦。");
       kpFeynmanBusy = true;
-      message = "正在评估你的费曼自述…";
+      feynmanDraft = explanation;
+      message = "小芽正在认真听你的讲解…";
       draw();
       try {
         const verdict = (aiServer.serverConfigured || hasLocalAiKey(loadAiConfig()))
           ? await evaluateFeynmanExplanation({ kp, explanation })
           : offlineFeynmanCheck(kp, explanation);
+        verdict.day = dateKey(Date.now(), p.zone);
         const st = studioState(p);
         st.feynman[kp.id] ??= [];
         st.feynman[kp.id].push(verdict);
+        feynmanDraft = "";
         save();
-        message = `费曼检验完成：${verdict.score} 分（${verdict.verdict}），真实掌握度已实时更新！`;
+        message = `小芽听完啦！给小老师打出 ${verdict.score} 分，成长星级已点亮更新！`;
+        speak(`小老师讲得真好！${verdict.feedback}`);
       } finally {
         kpFeynmanBusy = false;
         draw();
@@ -1783,6 +2135,11 @@ root.addEventListener("change", (e) => {
     if(el.id==='voiceUpload'&&el.files[0])loadFamilyVoice(el.files[0]).catch(showError);
   }
   if(el.id==='journalDay') {journalDay=el.value; draw(); return;}
+  if(el.id==='settingsStage') {
+    const row=root.querySelector('#gardenLevelRow');
+    if(row)row.style.display=el.value==='garden'?'':'none';
+    return;
+  }
   if (el.id === "aiPreset") {
     const preset = AI_PRESETS[el.value];
     const form = root.querySelector("#aiConfig");
@@ -1790,6 +2147,25 @@ root.addEventListener("change", (e) => {
       form.elements.baseUrl.value = preset.baseUrl;
       form.elements.model.value = preset.model;
     }
+    return;
+  }
+  if (el.id === "studioPhoto" && el.files[0]) {
+    const file = el.files[0];
+    studioBusy = true;
+    message = "小芽正在帮你把照片整理清晰…";
+    draw();
+    compressImageToBase64(file, 1280, 0.82)
+      .then((compressed) => {
+        studioPhotoDraft = { ...compressed, name: file.name };
+        message = "照片准备好啦！点「让小芽看图讲给我听」就能变出动画和 3D 模型！";
+      })
+      .catch((err) => {
+        message = String(err.message || err);
+      })
+      .finally(() => {
+        studioBusy = false;
+        draw();
+      });
     return;
   }
   if (el.id === "studioFile" && el.files[0]) {
@@ -1851,6 +2227,9 @@ root.addEventListener("change", (e) => {
   }
 });
 root.addEventListener('input',e=>{
+  if(e.target.id==='studioAskInput'){studioAskDraft=e.target.value;return;}
+  if(e.target.id==='studioPhotoQuestion'){studioPhotoQuestion=e.target.value;return;}
+  if(e.target.id==='feynmanInput'){feynmanDraft=e.target.value;return;}
   if(page==='lesson' && e.target.id==='modelValue'){
     const l=curriculum(p).find(l=>l.id===lessonId),w=schoolState(p).work[lessonId];
     w.n=Number(e.target.value);root.querySelector('#diagram').innerHTML=diagram(l,w.n);root.querySelector('#modelRead').textContent=lessonRead(l,w.n);

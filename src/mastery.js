@@ -4,10 +4,60 @@ import { dateKey, stages } from "./model.js";
 import { causeKinds } from "./lessons.js";
 
 export const CONFIDENCE_LABELS = {
-  sure: "非常确定",
-  unsure: "有点犹豫",
-  guess: "靠猜的",
+  sure: "我超有把握",
+  unsure: "我想试一试",
+  guess: "猜一猜看",
 };
+
+export function kidFriendlyStatus(report) {
+  const status = report?.status || "未开始";
+  if (status === "真实掌握") {
+    return {
+      badge: "闪亮三星 · 真懂啦",
+      stars: 3,
+      tone: "verified",
+      encourage: "太棒啦！你不仅做对了题目，还能举一反三把道理讲清楚！",
+    };
+  }
+  if (status === "初步掌握") {
+    return {
+      badge: "成长二星 · 很稳哦",
+      stars: 2,
+      tone: "good",
+      encourage: "已经掌握得很不错啦！再当一回小老师讲给小芽听，就能冲刺满星！",
+    };
+  }
+  if (status === "伪掌握预警") {
+    return {
+      badge: "探索二星 · 再稳一稳",
+      stars: 2,
+      tone: "good",
+      encourage: "刚才有些题可能靠猜或有点小犹豫，回看一眼 3D 模型再试一题就更稳啦！",
+    };
+  }
+  if (status === "薄弱待突破") {
+    return {
+      badge: "萌芽一星 · 慢慢来",
+      stars: 1,
+      tone: "info",
+      encourage: "遇到难一点的地方很正常！先听小芽讲一遍动画和生活例子，一步步来。",
+    };
+  }
+  if (status === "探索中") {
+    return {
+      badge: "好奇一星 · 探索中",
+      stars: 1,
+      tone: "info",
+      encourage: "已经迈出探索第一步啦，继续玩一组趣味闯关试试看吧！",
+    };
+  }
+  return {
+    badge: "新发现 · 等你开启",
+    stars: 0,
+    tone: "muted",
+    encourage: "先看一看动态动画和 3D 交互模型，再玩 3 道趣味小闯关吧！",
+  };
+}
 
 export function studioState(p) {
   p.aiStudio ??= { packs: [], points: [], attempts: [], feynman: {} };
@@ -133,10 +183,10 @@ export function analyzeKnowledgePoint(kp, attempts = [], feynmanHistory = [], to
   const transferGap = conceptPassed && transferFailed;
 
   const pseudoMasteryFlags = [];
-  if (guessRightCount > 0) {
-    pseudoMasteryFlags.push(`有 ${guessRightCount} 次答对标记为「靠猜的」，存在蒙对风险`);
+  if (guessRightCount > 0 && independentCorrect < guessRightCount * 2 + 2) {
+    pseudoMasteryFlags.push(`有 ${guessRightCount} 次答对标记为「${CONFIDENCE_LABELS.guess}」，存在蒙对风险`);
   }
-  if (rushedRightCount > 0) {
+  if (rushedRightCount > 0 && independentCorrect < rushedRightCount * 2 + 2) {
     pseudoMasteryFlags.push(`有 ${rushedRightCount} 次作答用时不足 2.2 秒，疑似秒选碰运气`);
   }
   if (correctCount > 0 && hintCorrect >= Math.ceil(correctCount * 0.5) && independentCorrect < 2) {
@@ -195,7 +245,7 @@ export function analyzeKnowledgePoint(kp, attempts = [], feynmanHistory = [], to
     status = "真实掌握";
     statusTone = "verified";
     recommendation = `已通过独立作答与多维迁移验证！建议 ${nextReviewDay} 做一次轻回顾保持长期记忆。`;
-  } else if (pseudoMasteryFlags.length > 0 && (rawAccuracy >= 55 || correctCount >= 1)) {
+  } else if (pseudoMasteryFlags.length > 0 && attemptCount > 0) {
     status = "伪掌握预警";
     statusTone = "warn";
     recommendation = "表面正确率高于真实掌握度：建议回看 3D/图解，并立刻做一组「防伪变式复测」或费曼自述。";
@@ -457,7 +507,7 @@ export function exportAnalyticsMarkdown(p, analytics) {
       .filter((r) => r.status !== "未开始")
       .map(
         (r) =>
-          `### ${r.subject} · ${r.title}（${r.status}）\n- 表面正确率：${r.rawAccuracy}% ｜ 真实掌握分：${r.trueMasteryScore} ｜ 记忆留存率：${r.retention}%\n${r.pseudoMasteryFlags.length ? `- ⚠️ 伪掌握证据：${r.pseudoMasteryFlags.join("；")}\n` : ""}- 建议行动：${r.recommendation}`,
+          `### ${r.subject} · ${r.title}（${r.status}）\n- 表面正确率：${r.rawAccuracy}% ｜ 真实掌握分：${r.trueMasteryScore} ｜ 记忆留存率：${r.retention}%\n${r.pseudoMasteryFlags.length ? `- [复测提示] 伪掌握证据：${r.pseudoMasteryFlags.join("；")}\n` : ""}- 建议行动：${r.recommendation}`,
       ),
     ``,
     `## 四、高频错因分布`,

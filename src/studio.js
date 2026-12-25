@@ -1,13 +1,56 @@
-// Unified AI Self-Study Studio: Textbook Decomposition -> Multimodal Learning -> Targeted AI Quiz -> Feynman & True Mastery.
+// Kid-friendly "拍课本问小芽" AI Learning Studio:
+// Photo textbook vision -> Voice/text curiosity Q&A -> Sample treasure box -> Multimodal 3D/Animation -> Little Teacher & Fun Quiz.
 import { esc, stages } from "./model.js";
 import { btn, icon, title } from "./ui.js";
 import { causeKinds, subjects } from "./lessons.js";
 import { DEMO_TEXTBOOKS, SAMPLE_MULTIMODAL_PACKS, hasLocalAiKey, loadAiConfig } from "./ai.js";
 import { renderMultimodalViewer } from "./multimodal.js";
-import { CONFIDENCE_LABELS, analyzeKnowledgePoint, stageKnowledgePoints, studioState } from "./mastery.js";
+import {
+  CONFIDENCE_LABELS,
+  analyzeKnowledgePoint,
+  kidFriendlyStatus,
+  stageKnowledgePoints,
+  studioState,
+} from "./mastery.js";
+import { sproutBuddySvg } from "./buddy.js";
+
+const CURIOSITY_CHIPS = {
+  garden: [
+    "为什么雨后天上会有彩虹？",
+    "过马路红绿灯为什么要变颜色？",
+    "小种子喝了水是怎么长大的？",
+  ],
+  primary: [
+    "为什么天会下雨？水蒸气看得见吗？",
+    "分数是怎么平均分面包的？",
+    "为什么雨后天上会出现七色彩虹？",
+  ],
+  junior: [
+    "为什么插在水杯里的筷子看起来弯了？",
+    "杠杆省力的秘密是什么？",
+    "为什么雨后阳光能变出彩虹？",
+  ],
+  senior: [
+    "平抛运动落地时间和初速度有关吗？",
+    "正弦函数图像是怎么随参数变化的？",
+    "白光色散背后的折射率规律是什么？",
+  ],
+};
+
+function renderStarRow(stars = 0, max = 3) {
+  const n = Math.max(0, Math.min(max, Number(stars) || 0));
+  return `<span class="kid-stars" data-lit-stars="${n}" aria-label="小芽成长星级 ${n} 星">${Array.from({ length: max }, (_, i) =>
+    `<span class="kid-star ${i < n ? "lit" : "unlit"}">${icon("star")}</span>`,
+  ).join("")}</span>`;
+}
+
+function renderInlineVoiceBubble(voiceTip, target) {
+  if (!voiceTip || voiceTip.target !== target || !voiceTip.text) return "";
+  return `<div class="voice-inline-bubble" role="status">${icon(voiceTip.listening ? "mic" : "message-circle")}<span>${esc(voiceTip.text)}</span></div>`;
+}
 
 export function renderStudioHome(p, ui = {}) {
-  const stageName = stages[p.stage]?.[0] || "全学段";
+  const stageName = stages[p.stage]?.[0] || "探索";
   const demo = DEMO_TEXTBOOKS[p.stage] || DEMO_TEXTBOOKS.primary;
   const samplePack = SAMPLE_MULTIMODAL_PACKS[p.stage] || SAMPLE_MULTIMODAL_PACKS.primary;
   const kps = stageKnowledgePoints(p);
@@ -15,34 +58,148 @@ export function renderStudioHome(p, ui = {}) {
   const aiReady = Boolean(ui.aiServerConfigured || hasLocalAiKey(loadAiConfig()));
   const stageSubjects = subjects[p.stage] || ["科学启蒙", "生活认知", "数感空间", "语言表达"];
   const busy = Boolean(ui.busy);
+  const photoDraft = ui.photoDraft || null;
+  const voiceState = ui.voiceState || { listening: false, target: "" };
+  const voiceTip = ui.voiceTip || null;
+  const chips = CURIOSITY_CHIPS[p.stage] || CURIOSITY_CHIPS.primary;
+
+  const askListening = voiceState.listening && voiceState.target === "ask";
+  const photoListening = voiceState.listening && voiceState.target === "photo";
 
   return `
     <div class="studio-wrap">
-      ${ui.standalone ? title("AI MULTIMODAL STUDIO / AI 教材拆解工坊", `${stageName} · 多模态 AI 自学工坊`, "导入教材 → AI 自动拆解知识点 → 动画/图解/3D直观理解 → 专项出题 → 真实掌握验证") : ""}
+      ${
+        ui.standalone
+          ? title(
+              "拍课本问小芽",
+              `${stageName} · 拍课本问小芽`,
+              "拍下课本或作业、按麦克风开口问，小芽变出动画、思维图解和 3D 模型陪你学！",
+            )
+          : ""
+      }
 
-      <section class="sheet studio-hero">
-        <div class="studio-hero-top">
-          <div>
-            <h2>${icon("sparkles")} 教材智能拆解（支持 PDF / 文本 / 一键示范）</h2>
-            <small>${aiReady ? "Google Gemini AI 引擎已就绪：支持将任意教材章节实时拆解为多模态知识点、3D 模型与变式题。" : "当前为离线示范模式：可直接点「一键加载示范包」体验全流程，或在「家长空间 → AI 引擎」配置 Gemini 密钥解锁任意教材拆解。"}</small>
-          </div>
-          <div class="actions">
-            ${btn("studiosample", `一键加载示范包：${esc(samplePack.packTitle.slice(0, 14))}`, "sparkles", "primary")}
-            ${btn("gate", aiReady ? "AI 引擎设置" : "配置 Gemini 密钥", "settings")}
-          </div>
+      <section class="studio-buddy-welcome">
+        <div class="adventure-buddy">${sproutBuddySvg(busy ? "curious" : "happy")}</div>
+        <div>
+          <b>${busy ? "小芽正在认真看图、搭 3D 积木和动画，请稍等几秒钟哦…" : `嗨，${esc(p.nick)}！今天遇到什么好奇的课本或题目啦？`}</b>
+          <p>${
+            aiReady
+              ? "拍下课本页或不会的题目，小芽不会直接替你抄答案，而是先给你魔法线索、再变出 3D 动画讲透它！"
+              : "点一下就能玩：点「试试拍课本示例」、好奇心提问卡片或「一键打开示范宝盒」，马上看动画和 3D 模型！"
+          }</p>
         </div>
+      </section>
 
+      <section class="studio-entry-cards studio-entry-grid" aria-label="三大探索入口">
+        <!-- 1. 拍课本 / 传作业图 -->
+        <article class="sheet studio-entry-card card-photo">
+          <div class="studio-card-head">
+            <span class="studio-card-icon">${icon("camera")}</span>
+            <div>
+              <h2>拍课本 / 传作业图</h2>
+              <small>拍下绘本、课本插图或不会的题，看图讲透</small>
+            </div>
+          </div>
+
+          <div class="studio-photo-picker">
+            <label class="btn primary studio-photo-label ${busy ? "is-disabled" : ""}">
+              ${icon("camera")}<span>点这里拍课本 / 选照片</span>
+              <input type="file" id="studioPhoto" class="sr-only" accept="image/*" capture="environment" ${busy ? "disabled" : ""}>
+            </label>
+            ${btn("studiophotodemo", "试试拍课本示例", "image", "", busy ? "disabled" : "")}
+          </div>
+
+          ${
+            photoDraft
+              ? `<form id="studioPhotoForm" class="studio-photo-preview-box">
+                  <div class="studio-photo-thumb-row">
+                    <img src="${esc(photoDraft.dataUrl)}" alt="已选择的课本照片缩略图">
+                    <div>
+                      <b>已选好照片啦！</b>
+                      <small>${esc(photoDraft.name || "课本拍照")} · 可以直接让小芽看图，也能顺便问一句</small>
+                      ${btn("studiophotoclear", "换一张照片", "rotate-ccw", "link")}
+                    </div>
+                  </div>
+                  <div class="studio-voice-input-row">
+                    <input name="question" id="studioPhotoQuestion" maxlength="200" value="${esc(ui.photoQuestion || "")}" placeholder="可选：指着这张图想问什么？" ${busy ? "disabled" : ""}>
+                    ${btn(
+                      "studiomic:photo",
+                      photoListening ? "听写中…" : "语音问",
+                      photoListening ? "mic-off" : "mic",
+                      photoListening ? "chosen" : "",
+                      busy ? "disabled" : "",
+                    )}
+                  </div>
+                  ${renderInlineVoiceBubble(voiceTip, "photo")}
+                  <button class="btn primary" ${busy ? "disabled" : ""}>${icon("wand-sparkles")}${busy ? "小芽正在看图变动画…" : "让小芽看图讲给我听"}</button>
+                </form>`
+              : `<p class="studio-card-hint">手边没有课本？直接点「试试拍课本示例」，一秒看小芽如何把《雨后彩虹》插图变成 3D 动画！</p>`
+          }
+        </article>
+
+        <!-- 2. 开口问小芽 -->
+        <article class="sheet studio-entry-card card-ask">
+          <div class="studio-card-head">
+            <span class="studio-card-icon">${icon("mic")}</span>
+            <div>
+              <h2>开口问小芽</h2>
+              <small>按麦克风说话或点好奇心卡片，把问题变动画</small>
+            </div>
+          </div>
+
+          <form id="studioQuickAskForm" class="studio-ask-form">
+            <textarea name="question" id="studioAskInput" rows="2" maxlength="300" required placeholder="比如：为什么天会下雨？分数是怎么分面包的？" ${busy ? "disabled" : ""}>${esc(ui.askDraft || "")}</textarea>
+            <div class="actions">
+              ${btn(
+                "studiomic:ask",
+                askListening ? "正在听你说…点击完成" : "按麦克风说话",
+                askListening ? "mic-off" : "mic",
+                askListening ? "chosen" : "",
+                busy ? "disabled" : "",
+              )}
+              <button class="btn primary" ${busy ? "disabled" : ""}>${icon("message-circle")}${busy ? "小芽思考中…" : "问问小芽"}</button>
+            </div>
+            ${renderInlineVoiceBubble(voiceTip, "ask")}
+          </form>
+
+          <div class="studio-curiosity-chips">
+            <small>点一个好奇问题马上试试：</small>
+            <div class="actions">
+              ${chips.map((q) => btn(`studiocuriosity:${q}`, q, "sparkles", "chip-btn", busy ? "disabled" : "")).join("")}
+            </div>
+          </div>
+        </article>
+
+        <!-- 3. 一键打开示范宝盒 -->
+        <article class="sheet studio-entry-card card-sample">
+          <div class="studio-card-head">
+            <span class="studio-card-icon">${icon("wand-sparkles")}</span>
+            <div>
+              <h2>一键打开示范宝盒</h2>
+              <small>不用打字不用拍图，直接玩转精选 3D 与动画</small>
+            </div>
+          </div>
+          <p class="studio-sample-desc">宝盒主题：<b>${esc(samplePack.packTitle)}</b>。${esc(samplePack.overview)}</p>
+          <div class="actions">
+            ${btn("studiosample", "一键打开示范宝盒", "wand-sparkles", "primary", busy ? "disabled" : "")}
+          </div>
+        </article>
+      </section>
+
+      <details class="sheet studio-advanced" ${ui.pdfPreview || ui.draftText ? "open" : ""}>
+        <summary>${icon("book-open")} 粘贴课文段落或导入整本 PDF（家长 / 进阶）</summary>
         <form id="studioDecompose" class="studio-form">
           <div class="studio-upload-row">
             <label class="studio-file-drop">
-              ${icon("upload")} 上传教材 PDF / TXT / MD
-              <input type="file" id="studioFile" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" ${busy ? "disabled" : ""}>
+              ${icon("upload")}<span>上传教材 PDF / TXT / MD</span>
+              <input type="file" id="studioFile" class="sr-only" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" ${busy ? "disabled" : ""}>
             </label>
             ${
               ui.pdfPreview
                 ? `<div class="studio-pdf-preview"><img src="${ui.pdfPreview.thumb}" alt="教材原页缩略图"><div><b>${esc(ui.pdfPreview.name)}</b><small>共 ${ui.pdfPreview.totalPages} 页 · 已提取第 ${ui.pdfPreview.page} 页文字</small></div></div>`
                 : ""
             }
+            ${btn("gate", aiReady ? "家长 AI 引擎设置" : "家长配置 Gemini 密钥", "settings", "quiet")}
           </div>
           <div class="row">
             <label>教材 / 章节标题
@@ -54,22 +211,21 @@ export function renderStudioHome(p, ui = {}) {
               </select>
             </label>
           </div>
-          <label>教材正文内容（支持直接粘贴整段课文、概念讲义或笔记）
-            <textarea name="text" rows="5" maxlength="4200" required placeholder="粘贴教材内容，AI 将自动拆解知识点，生成动态动画、思维导图图解、3D 交互模型与多维检验题…">${esc(ui.draftText || "")}</textarea>
+          <label>教材正文内容（支持粘贴整段课文、概念讲义或笔记）
+            <textarea name="text" rows="4" maxlength="4200" required placeholder="粘贴教材内容，小芽将自动拆解知识点，生成动态动画、知识图解、3D 交互模型与趣味闯关题…">${esc(ui.draftText || "")}</textarea>
           </label>
           <div class="actions">
             ${btn("studiofilldemo", "填入示例教材文本", "lightbulb")}
-            <button class="btn primary" ${busy ? "disabled" : ""}>${icon("sparkles")}${busy ? "Gemini AI 正在多模态拆解教材…" : "Gemini AI 智能拆解为多模态知识点"}</button>
+            <button class="btn primary" ${busy ? "disabled" : ""}>${icon("sparkles")}${busy ? "小芽正在拆解教材…" : "生成多模态动画与 3D 卡片"}</button>
           </div>
         </form>
-      </section>
+      </details>
 
       <section class="sheet">
         <div class="an-sec-head">
-          <h2>${icon("book-open")} 已拆解知识点库（${kps.length} 个）</h2>
+          <h2>${icon("compass")} 我的发现宝盒（${kps.length} 个知识卡片）</h2>
           <div class="actions">
-            ${kps.length ? btn("studioverify", "真实掌握防伪综合测验", "shield-check") : ""}
-            ${btn(p.stage === "garden" ? "analytics" : "schooltab:analytics", "查看详细学情分析", "notebook")}
+            ${kps.length ? btn("studioverify", "混合趣味大闯关", "gamepad-2") : ""}
           </div>
         </div>
         ${
@@ -78,33 +234,31 @@ export function renderStudioHome(p, ui = {}) {
                 ${kps
                   .map((kp) => {
                     const rep = analyzeKnowledgePoint(kp, st.attempts, st.feynman[kp.id] || []);
+                    const kid = kidFriendlyStatus(rep);
                     return `
-                      <article class="studio-kp-card tone-${rep.statusTone}">
+                      <article class="studio-kp-card tone-${kid.tone}">
                         <div class="an-kp-top">
-                          <span><span class="subject-tag">${esc(kp.subject)}</span><small class="muted">${esc(kp.topic)} · ${esc(kp.difficulty)}</small></span>
-                          <span class="an-status tone-${rep.statusTone}">${esc(rep.status)}</span>
+                          <span><span class="subject-tag">${esc(kp.subject)}</span>${kp.fromPhoto ? `<span class="subject-tag">${icon("camera")} 识图</span>` : ""}<small class="muted">${esc(kp.topic)}</small></span>
+                          <span class="kid-badge tone-${kid.tone}">${renderStarRow(kid.stars)} ${esc(kid.badge)}</span>
                         </div>
                         <h3>${esc(kp.title)}</h3>
                         <p class="studio-kp-sum">${esc(kp.summary)}</p>
                         <div class="studio-modal-tags">
                           <span>动画 ${kp.animation?.steps?.length || 3} 步</span>
-                          <span>图解 ${kp.diagram?.nodes?.length || 4} 节点</span>
-                          <span>3D 模型 ${kp.scene3d?.objects?.length || 5} 构件</span>
-                          <span>题库 ${kp.questions?.length || 0} 题</span>
-                        </div>
-                        <div class="an-dual-bars">
-                          <div><small>真实掌握 ${rep.trueMasteryScore} 分 · 表面正确 ${rep.rawAccuracy}%</small><div class="an-mini-track real"><span style="width:${rep.trueMasteryScore}%"></span></div></div>
+                          <span>图解 ${kp.diagram?.nodes?.length || 4} 卡片</span>
+                          <span>3D 模型 ${kp.scene3d?.objects?.length || 5} 零件</span>
+                          <span>闯关 ${kp.questions?.length || 0} 题</span>
                         </div>
                         <div class="actions">
-                          ${btn(`studioopenkp:${kp.id}`, "多模态直观学习", "sparkles", "primary")}
-                          ${btn(`studioquizkp:${kp.id}:balanced`, "专项测验", "pencil")}
-                          ${btn(`studiodelkp:${kp.id}`, "移除", "rotate-ccw", "link")}
+                          ${btn(`studioopenkp:${kp.id}`, "看动画与 3D", "sparkles", "primary")}
+                          ${btn(`studioquizkp:${kp.id}:balanced`, "趣味闯关", "gamepad-2")}
+                          ${btn(`studiodelkp:${kp.id}`, "收起", "rotate-ccw", "link")}
                         </div>
                       </article>`;
                   })
                   .join("")}
               </div>`
-            : `<p class="study-empty">还没有拆解的教材知识点。点上方「一键加载示范包」立刻体验动画 + 图解 + 3D + 真实掌握验证，或粘贴你的教材让 DeepSeek 拆解！</p>`
+            : `<p class="study-empty">你的发现宝盒还是空的哦！点上面的「试试拍课本示例」或「一键打开示范宝盒」，马上收获第一张 3D 知识卡片吧！</p>`
         }
       </section>
     </div>
@@ -118,146 +272,188 @@ export function renderKnowledgePointView(p, kp, report, ui = {}) {
   const qBusy = Boolean(ui.quizGenBusy);
   const fBusy = Boolean(ui.feynmanBusy);
   const backAct = p.stage === "garden" ? "studio" : "schooltab:studio";
+  const kid = kidFriendlyStatus(report);
+  const voiceState = ui.voiceState || { listening: false, target: "" };
+  const voiceTip = ui.voiceTip || null;
+  const feynmanListening = voiceState.listening && voiceState.target === "feynman";
+  const tutorReplyText = kp.tutorReply || kp.photoReply || "";
 
   return `
     <div class="studio-wrap">
-      <div class="actions">
-        ${btn(backAct, "返回 AI 教材工坊", "arrow-left", "link")}
-        ${btn(p.stage === "garden" ? "analytics" : "schooltab:analytics", "查看详细学情分析", "notebook", "link")}
+      <div class="actions kp-top-nav">
+        ${btn(backAct, "返回拍课本问小芽", "arrow-left", "link")}
+        ${btn(p.stage === "garden" ? "stickers" : "schooltab:medals", "去勋章花园", "medal", "link")}
       </div>
 
-      ${title(
-        `${esc(kp.subject)} · ${esc(kp.topic)} / ${esc(kp.difficulty)}`,
-        esc(kp.title),
-        esc(kp.summary),
-      )}
+      ${title(`${esc(kp.subject)} · ${esc(kp.topic)}`, esc(kp.title), esc(kp.summary))}
 
-      <div class="studio-mastery-strip tone-${report.statusTone}">
+      ${
+        kp.sourceImage || tutorReplyText
+          ? `<section class="sheet studio-photo-reply-card">
+              <div class="studio-photo-reply-layout ${kp.sourceImage ? "has-photo" : ""}">
+                ${
+                  kp.sourceImage
+                    ? `<figure class="kp-photo-figure">
+                        <img class="kp-photo-thumb" src="${esc(kp.sourceImage)}" alt="我拍的课本原图：${esc(kp.title)}">
+                        <figcaption>${icon("image")} 我拍的课本原图</figcaption>
+                      </figure>`
+                    : ""
+                }
+                <div class="studio-photo-reply-content">
+                  <div class="studio-photo-reply-head">
+                    <div class="adventure-buddy">${sproutBuddySvg("happy")}</div>
+                    <div>
+                      <span class="cap">${icon("camera")} 小芽看图启发线索</span>
+                      ${tutorReplyText ? `<p class="studio-photo-reply-text">${esc(tutorReplyText)}</p>` : ""}
+                      ${kp.photoFollowUp ? `<p class="studio-photo-followup">${icon("lightbulb")}<span><b>动脑小追问：</b>${esc(kp.photoFollowUp)}</span></p>` : ""}
+                    </div>
+                  </div>
+                  <div class="actions">
+                    ${btn("studiospeakreply", "听小芽读给我听", "volume-2", "primary")}
+                  </div>
+                </div>
+              </div>
+            </section>`
+          : ""
+      }
+
+      <div class="studio-mastery-strip tone-${kid.tone}">
         <div>
-          <span class="an-status tone-${report.statusTone}">${esc(report.status)}</span>
-          <b>真实掌握分：${report.trueMasteryScore} / 100</b>
-          <small>表面正确率 ${report.rawAccuracy}% · 独立答对 ${report.independentCorrect} 次 · 记忆留存 ${report.retention}%</small>
+          ${renderStarRow(kid.stars)}
+          <b>小芽成长星级：${esc(kid.badge)}</b>
+          ${report.attemptCount ? `<small>已挑战 ${report.attemptCount} 题 · 答对 ${report.correctCount} 题</small>` : ""}
         </div>
-        <p>${esc(report.pseudoMasteryFlags[0] || report.recommendation)}</p>
+        <p>${esc(kid.encourage)}</p>
       </div>
 
       ${renderMultimodalViewer(kp, ui.mm)}
 
       <section class="sheet studio-quiz-launcher">
         <div class="an-sec-head">
-          <h2>${icon("pencil")} 按本知识点 AI 自动出题 & 真实掌握检验</h2>
-          <small>已有 ${kp.questions?.length || 0} 道多维度题目（覆盖概念理解 / 应用迁移 / 易错辨析）</small>
-        </div>
-        <div class="studio-dim-pills">
-          ${Object.entries(report.dimensions)
-            .map(
-              ([dim, stat]) =>
-                `<span class="studio-dim-pill">${esc(dim)}：<b>${stat.total ? `${stat.correct}/${stat.total} (${stat.rate}%)` : "待测"}</b></span>`,
-            )
-            .join("")}
+          <h2>${icon("gamepad-2")} 趣味小闯关（试试看懂了没）</h2>
+          <small>宝盒里已有 ${kp.questions?.length || 0} 道趣味闯关题</small>
         </div>
         <div class="actions">
-          ${kp.questions?.length ? btn(`studioquizkp:${kp.id}:balanced`, `立即自测（${Math.min(5, kp.questions.length)} 题）`, "play", "primary") : ""}
-          ${btn(`studiogenq:${kp.id}:balanced`, qBusy ? "Gemini AI 正在命题…" : "AI 生成 3 道均衡检验题", "sparkles", "", qBusy ? "disabled" : "")}
-          ${btn(`studiogenq:${kp.id}:transfer`, qBusy ? "命题中…" : "AI 生成变式迁移题", "lightbulb", "", qBusy ? "disabled" : "")}
-          ${btn(`studiogenq:${kp.id}:verify`, qBusy ? "命题中…" : "AI 生成防伪复测题", "shield-check", "", qBusy ? "disabled" : "")}
+          ${kp.questions?.length ? btn(`studioquizkp:${kp.id}:balanced`, `开始趣味闯关（${Math.min(5, kp.questions.length)} 题）`, "play", "primary") : ""}
+          ${btn(`studiogenq:${kp.id}:balanced`, qBusy ? "小芽正在出新题…" : "让小芽再出 3 道新题", "sparkles", "", qBusy ? "disabled" : "")}
+          ${btn(`studiogenq:${kp.id}:transfer`, qBusy ? "出题中…" : "换个生活场景考考我", "lightbulb", "", qBusy ? "disabled" : "")}
         </div>
       </section>
 
-      <section class="sheet studio-feynman">
-        <h2>${icon("users")} 费曼自述检验（验证是否真的懂了）</h2>
-        <small>真正的掌握不是选对 ABCD，而是能用自己的话把道理讲清楚。写下你的理解，AI 将检查核心因果并更新真实掌握分。</small>
-        <form id="feynmanForm" data-kp="${esc(kp.id)}">
-          <textarea name="explanation" rows="3" maxlength="800" required placeholder="试着用自己的话讲一讲「${esc(kp.title)}」的核心原理，并举一个例子…" ${fBusy ? "disabled" : ""}></textarea>
-          <div class="actions">
-            <button class="btn primary" ${fBusy ? "disabled" : ""}>${icon("check")}${fBusy ? "AI 正在批改你的讲解…" : "提交费曼自述检验"}</button>
+      <section class="sheet studio-feynman" id="littleTeacherBox">
+        <div class="studio-feynman-head">
+          <div class="adventure-buddy">${sproutBuddySvg("curious")}</div>
+          <div>
+            <h2>${icon("message-circle")} 我来当小老师 · 讲给小芽听</h2>
+            <small>如果你能用自己的话把这个秘密讲明白，才是真正学会啦！按麦克风开口讲，或点下面的提示词开个头吧。</small>
           </div>
+        </div>
+
+        <div class="actions feynman-chips">
+          ${[
+            ["我觉得这是因为", "「我觉得这是因为……」"],
+            ["举个例子，就像", "「举个例子，就像……」"],
+            ["最需要注意的是", "「最需要注意的是……」"],
+          ]
+            .map(([prefix, label]) => btn(`feynmanchip:${prefix}`, label, "sparkles", "chip-btn", fBusy ? "disabled" : ""))
+            .join("")}
+        </div>
+
+        <form id="feynmanForm" data-kp="${esc(kp.id)}">
+          <textarea name="explanation" id="feynmanInput" rows="3" maxlength="800" required placeholder="嗨小芽，我来给你讲讲「${esc(kp.title)}」是怎么回事…" ${fBusy ? "disabled" : ""}>${esc(ui.feynmanDraft || "")}</textarea>
+          <div class="actions">
+            ${btn(
+              "studiomic:feynman",
+              feynmanListening ? "小芽正在听你讲…点击结束" : "按麦克风讲给小芽听",
+              feynmanListening ? "mic-off" : "mic",
+              feynmanListening ? "chosen" : "",
+              fBusy ? "disabled" : "",
+            )}
+            <button class="btn primary" ${fBusy ? "disabled" : ""}>${icon("check")}${fBusy ? "小芽正在认真听并鼓掌…" : "讲好啦，请小芽听一听"}</button>
+          </div>
+          ${renderInlineVoiceBubble(voiceTip, "feynman")}
         </form>
+
         ${
           latestFeynman
-            ? `<div class="ai-preview-box">
-                <b>${icon("sparkles")} 最近费曼评测：${latestFeynman.score} 分 · ${esc(latestFeynman.verdict)}</b>
+            ? `<div class="ai-preview-box feynman-result-box">
+                <div class="an-sec-head">
+                  <b>${icon("award")} 小芽为小老师鼓掌：${latestFeynman.score >= 80 ? "闪亮金牌小讲师" : "棒棒见习小讲师"}（${latestFeynman.score} 分）</b>
+                  ${btn("feynmanspeak", "听小芽点评", "volume-2")}
+                </div>
                 <p>${esc(latestFeynman.feedback)}</p>
-                ${latestFeynman.grasped?.length ? `<small>已讲透：${latestFeynman.grasped.map(esc).join("；")}</small>` : ""}
-                ${latestFeynman.missing?.length ? `<p class="cause-note">${icon("lightbulb")} 尚需补强：${latestFeynman.missing.map(esc).join("；")}</p>` : ""}
+                ${latestFeynman.grasped?.length ? `<small>${icon("check")} 你讲得超棒的地方：${latestFeynman.grasped.map(esc).join("；")}</small>` : ""}
+                ${latestFeynman.missing?.length ? `<p class="cause-note">${icon("lightbulb")} 下次还可以补充这一句：${latestFeynman.missing.map(esc).join("；")}</p>` : ""}
               </div>`
             : ""
         }
       </section>
-
-      ${
-        report.pseudoMasteryFlags.length
-          ? `<section class="sheet an-alert-box">
-              <h2>${icon("shield-check")} 伪掌握风险明细</h2>
-              <ul>${report.pseudoMasteryFlags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-            </section>`
-          : ""
-      }
     </div>
   `;
 }
 
 export function renderStudioQuizView(p, quiz) {
-  const backAct = quiz.kpId ? `studioopenkp:${quiz.kpId}` : p.stage === "garden" ? "studio" : "schooltab:studio";
+  const backAct = quiz?.kpId ? `studioopenkp:${quiz.kpId}` : p.stage === "garden" ? "studio" : "schooltab:studio";
   if (!quiz || !quiz.items?.length) {
-    return `<div class="studio-wrap">${btn(backAct, "返回工坊", "arrow-left", "link")}<p class="study-empty">当前没有进行中的测验。</p></div>`;
+    return `<div class="studio-wrap"><div class="quiz-back-row">${btn(backAct, "返回拍课本问小芽", "arrow-left", "link")}</div><p class="study-empty">当前没有进行中的趣味闯关。</p></div>`;
   }
 
   if (quiz.done) {
     const right = quiz.results.filter((r) => r.correct).length;
-    const guessedRight = quiz.results.filter((r) => r.correct && r.confidence === "guess").length;
-    const overconfidentWrong = quiz.results.filter((r) => !r.correct && r.confidence === "sure").length;
+    const total = quiz.items.length;
+    const ratio = right / Math.max(1, total);
+    const stars = ratio >= 0.85 ? 3 : ratio >= 0.5 ? 2 : 1;
     const st = studioState(p);
     const kp = quiz.kpId ? st.points.find((x) => x.id === quiz.kpId) : null;
     const rep = kp ? analyzeKnowledgePoint(kp, st.attempts, st.feynman[kp.id] || []) : null;
+    const kid = rep ? kidFriendlyStatus(rep) : null;
+    const cheerLine =
+      stars === 3
+        ? "哇！三颗金星全部点亮啦！这组闯关你完成得又稳又准！"
+        : stars === 2
+          ? "做得真棒！点亮了两颗成长金星，看看下面小芽的提示会更厉害哦！"
+          : "勇敢尝试就是最棒的开始！点亮第一颗萌芽金星，回看一遍 3D 动画再战一局吧！";
+    const subEncourage =
+      stars === 3
+        ? "你已经把这个知识卡片里的关键规律吃透啦，快去勋章花园看看新收获吧！"
+        : kid
+          ? kid.encourage
+          : "";
 
     return `
       <div class="studio-wrap">
-        ${btn(backAct, kp ? `回到「${esc(kp.title)}」` : "返回 AI 工坊", "arrow-left", "link")}
-        ${title("MASTERY ASSESSMENT / 真实掌握检验结果", `答对 ${right} / ${quiz.items.length} 题`, quiz.title)}
+        <div class="quiz-back-row">${btn(backAct, kp ? `回到「${esc(kp.title)}」` : "返回拍课本问小芽", "arrow-left", "link")}</div>
+        ${title("趣味闯关完成", `答对 ${right} / ${total} 题`, quiz.title)}
 
-        <section class="sheet studio-quiz-summary">
-          <div class="an-kpi-grid">
-            <article class="an-kpi">
-              <small>本次表面正确率</small>
-              <strong>${Math.round((right / quiz.items.length) * 100)}<span>%</span></strong>
-              <em>平均每题耗时 ${Math.round(quiz.results.reduce((s, r) => s + r.durationMs, 0) / Math.max(1, quiz.results.length) / 1000)} 秒</em>
-            </article>
-            ${
-              rep
-                ? `<article class="an-kpi ${rep.statusTone === "verified" ? "verified" : rep.statusTone === "warn" ? "warn" : ""}">
-                    <small>最新真实掌握判定</small>
-                    <strong>${rep.trueMasteryScore}<span>分</span></strong>
-                    <em>判定：${esc(rep.status)}</em>
-                  </article>`
-                : ""
-            }
-            <article class="an-kpi ${guessedRight || overconfidentWrong ? "warn" : ""}">
-              <small>防伪校准信号</small>
-              <strong>${guessedRight + overconfidentWrong}<span>条预警</span></strong>
-              <em>靠猜答对 ${guessedRight} 题 · 过度自信答错 ${overconfidentWrong} 题</em>
-            </article>
+        <section class="sheet studio-quiz-summary kid-quiz-celebrate">
+          <div class="kid-celebrate-hero">
+            <div class="adventure-buddy">${sproutBuddySvg(stars >= 2 ? "proud" : "happy")}</div>
+            <div>
+              <div class="kid-celebrate-stars"><span>小芽成长星级 · ${stars} 颗星</span>${renderStarRow(stars, 3)}</div>
+              <h2>${esc(cheerLine)}</h2>
+              ${quiz.earnedSeeds ? `<p class="seed-win-line">${icon("bean")} 今日闯关奖励：收获 <b>${quiz.earnedSeeds}</b> 颗小种子！</p>` : ""}
+              ${subEncourage ? `<p class="muted">${esc(subEncourage)}</p>` : ""}
+            </div>
           </div>
-          ${rep ? `<p class="studio-verdict-line">${icon("lightbulb")} <b>诊断建议：</b>${esc(rep.pseudoMasteryFlags[0] || rep.recommendation)}</p>` : ""}
           <div class="actions">
-            ${btn(p.stage === "garden" ? "analytics" : "schooltab:analytics", "查看详细数据分析大屏", "notebook", "primary")}
-            ${kp ? btn(`studioopenkp:${kp.id}`, "回多模态视图复盘（动画/3D/图解）", "sparkles") : ""}
-            ${kp ? btn(`studiogenq:${kp.id}:verify`, "AI 生成新变式复测", "rotate-ccw") : ""}
+            ${kp ? btn(`studioopenkp:${kp.id}`, "回看动画与 3D 模型", "sparkles", "primary") : ""}
+            ${kp ? btn(`studiogenq:${kp.id}:transfer`, "换一组新题再玩一局", "rotate-ccw") : ""}
+            ${btn(p.stage === "garden" ? "stickers" : "schooltab:medals", "去勋章花园换贴纸", "medal")}
           </div>
         </section>
 
         <section class="sheet">
-          <h2>逐题作答与归因复盘</h2>
+          <h2>${icon("book-open")} 和小芽一起看看每道题的小秘密</h2>
           ${quiz.items
             .map((q, i) => {
               const r = quiz.results[i];
               return `
                 <article class="study-entry">
-                  <small><span class="subject-tag">${esc(q.dimension)}</span> ${esc(q.difficulty)} · ${r.correct ? "答对" : "答错"} · 自信度：${CONFIDENCE_LABELS[r.confidence] || "未选"} · 用时 ${Math.max(1, Math.round(r.durationMs / 1000))} 秒${r.usedHint ? " · 使用了提示" : ""}</small>
+                  <small><span class="subject-tag">${esc(q.dimension)}</span> ${r.correct ? "答对啦" : "小芽陪你再看一眼"} · 把握度：${CONFIDENCE_LABELS[r.confidence] || "我想试一试"}${r.usedHint ? " · 看了小提示" : ""}</small>
                   <h3>${esc(q.stem)}</h3>
                   <p>你的选择：${esc(q.options[r.answer])} ｜ 正确答案：${esc(q.options[q.correctIndex])}</p>
                   <p>${esc(q.explanation)}</p>
-                  ${!r.correct && r.cause ? `<p class="cause-note">${icon("lightbulb")} 错因归因：<b>${esc(r.cause)}</b>（${esc(causeKinds[r.cause] || "")}）</p>` : ""}
+                  ${!r.correct && r.cause ? `<p class="cause-note">${icon("lightbulb")} 小芽贴心提醒：<b>${esc(r.cause)}</b>（${esc(causeKinds[r.cause] || "")}）</p>` : ""}
                 </article>`;
             })
             .join("")}
@@ -273,17 +469,17 @@ export function renderStudioQuizView(p, quiz) {
     .join("");
 
   return `
-    <div class="studio-wrap">
-      ${btn(backAct, "退出测验", "arrow-left", "link")}
-      ${title(`真实掌握检验 · ${esc(q.dimension)}`, `第 ${quiz.step + 1} / ${quiz.items.length} 题`, quiz.title)}
+    <div class="studio-wrap studio-quiz-active">
+      <div class="quiz-back-row">${btn(backAct, "先不闯关，回去看动画", "arrow-left", "link")}</div>
+      ${title("趣味闯关", `第 ${quiz.step + 1} / ${quiz.items.length} 关`, quiz.title)}
       <div class="challenge-dots">${dots}</div>
       <section class="sheet study-question challenge-card">
         <div class="an-kp-top">
           <span><span class="subject-tag">${esc(q.dimension)}</span><span class="subject-tag">${esc(q.difficulty)}</span></span>
-          ${!answered ? btn("sqhint", quiz.hintShown ? "已查看引导提示" : "需要引导提示", "lightbulb", "quiet", quiz.hintShown ? "disabled" : "") : ""}
+          ${!answered ? btn("sqhint", quiz.hintShown ? "已打开小芽锦囊" : "打开小芽提示锦囊", "lightbulb", "quiet", quiz.hintShown ? "disabled" : "") : ""}
         </div>
         <h2>${esc(q.stem)}</h2>
-        ${quiz.hintShown ? `<p class="cause-note">${icon("lightbulb")} 引导提示：${esc(q.hint)}</p>` : ""}
+        ${quiz.hintShown ? `<p class="cause-note">${icon("lightbulb")} 小芽提示锦囊：${esc(q.hint)}</p>` : ""}
         <div class="study-options">
           ${q.options
             .map((opt, i) =>
@@ -300,7 +496,7 @@ export function renderStudioQuizView(p, quiz) {
         ${
           !answered
             ? `<div class="studio-confidence">
-                <span>答题前诚实自评把握度（帮助 AI 识别是否真实掌握）：</span>
+                <span>选一选你现在的把握度（选哪个都不会扣分哦）：</span>
                 <div class="actions">
                   ${Object.entries(CONFIDENCE_LABELS)
                     .map(([k, label]) =>
@@ -310,14 +506,14 @@ export function renderStudioQuizView(p, quiz) {
                 </div>
               </div>
               <div class="actions">
-                ${btn("sqsubmit", "确认提交本题", "check", "primary", quiz.selection == null ? "disabled" : "")}
+                ${btn("sqsubmit", "选好啦，看看对不对", "check", "primary", quiz.selection == null ? "disabled" : "")}
               </div>`
             : `<div class="study-feedback" role="status" tabindex="-1">
-                <b>${answered.correct ? (answered.confidence === "guess" ? "答对了（系统已标记：靠猜答对，建议变式复测）" : "答对了！") : "本题未答对，正好定位到盲区"}</b>
-                <p>${answered.correct ? "" : `正确答案：${esc(q.options[q.correctIndex])}。`}${esc(q.explanation)}</p>
-                ${!answered.correct && answered.cause ? `<p class="cause-note">${icon("lightbulb")} 错因归因：${esc(answered.cause)} — ${esc(causeKinds[answered.cause] || "")}</p>` : ""}
+                <b>${answered.correct ? (answered.confidence === "guess" ? "哇，猜对啦！顺便看一眼下面的小道理就真的变成你的本领啦！" : "答对啦！给你点个大大的赞！") : "没关系，正好发现了一个有趣的小秘密！"}</b>
+                <p>${answered.correct ? "" : `正确答案是：${esc(q.options[q.correctIndex])}。`}${esc(q.explanation)}</p>
+                ${!answered.correct && answered.cause ? `<p class="cause-note">${icon("lightbulb")} 小芽小提醒：${esc(answered.cause)} — ${esc(causeKinds[answered.cause] || "")}</p>` : ""}
               </div>
-              <div class="actions">${btn("sqnext", quiz.step + 1 < quiz.items.length ? "下一题" : "查看真实掌握诊断报告", "arrow-right", "primary")}</div>`
+              <div class="actions">${btn("sqnext", quiz.step + 1 < quiz.items.length ? "下一关" : "看看我的成长星级", "arrow-right", "primary")}</div>`
         }
       </section>
     </div>

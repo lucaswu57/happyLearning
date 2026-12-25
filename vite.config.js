@@ -25,9 +25,9 @@ function aiProxyPlugin() {
         let size = 0;
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 512 * 1024) {
+          if (size > 6 * 1024 * 1024) {
             res.statusCode = 413;
-            res.end(JSON.stringify({ error: "请求内容过大，请缩短教材文本后重试。" }));
+            res.end(JSON.stringify({ error: "请求图片或内容过大（上限 6 MB），请压缩后重试。" }));
             return;
           }
           chunks.push(chunk);

@@ -58,6 +58,17 @@ import iturtle from "lucide-static/icons/turtle.svg?raw";
 import imouse from "lucide-static/icons/mouse.svg?raw";
 import ibug from "lucide-static/icons/bug.svg?raw";
 import isparkles from "lucide-static/icons/sparkles.svg?raw";
+import icamera from "lucide-static/icons/camera.svg?raw";
+import imic from "lucide-static/icons/mic.svg?raw";
+import imicoff from "lucide-static/icons/mic-off.svg?raw";
+import iaward from "lucide-static/icons/award.svg?raw";
+import imedal from "lucide-static/icons/medal.svg?raw";
+import icompass from "lucide-static/icons/compass.svg?raw";
+import iimage from "lucide-static/icons/image.svg?raw";
+import imessagecircle from "lucide-static/icons/message-circle.svg?raw";
+import iwandsparkles from "lucide-static/icons/wand-sparkles.svg?raw";
+import igraduationcap from "lucide-static/icons/graduation-cap.svg?raw";
+import ipartypopper from "lucide-static/icons/party-popper.svg?raw";
 const icons = {
   sprout: isprout,
   backpack: ibackpack,
@@ -119,6 +130,17 @@ const icons = {
   mouse: imouse,
   bug: ibug,
   sparkles: isparkles,
+  camera: icamera,
+  mic: imic,
+  "mic-off": imicoff,
+  award: iaward,
+  medal: imedal,
+  compass: icompass,
+  image: iimage,
+  "message-circle": imessagecircle,
+  "wand-sparkles": iwandsparkles,
+  "graduation-cap": igraduationcap,
+  "party-popper": ipartypopper,
 };
 export function icon(name) {
   return (

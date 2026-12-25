@@ -36,14 +36,14 @@ export const sections = [
 ];
 export const parents = sections
   .map((x) => x[0])
-  .concat(["parent", "source", "unit", "remove"]);
+  .concat(["parent", "source", "unit", "remove", "analytics"]);
 export function hub(p) {
   return (
     title("家长空间", `${esc(p.nick)}的成长手册`) +
     `<div class="menu-grid">${sections
       .filter((x) => p.stage === "garden" || ['settings','family','shelf','report','ai'].includes(x[0]))
       .map((x) => tile(...x))
-      .join("")}${tile(p.stage === "garden" ? "analytics" : "schooltab:analytics", "map", "AI 学情分析大屏", "五维雷达、伪掌握预警与深度报告", "blue")}</div>`
+      .join("")}${tile("analytics", "map", "AI 学情分析大屏", "五维雷达、伪掌握预警与深度报告", "blue")}</div>`
   );
 }
 export function aiSettingsPage(cfg, serverStatus, testState = {}) {
@@ -117,9 +117,10 @@ export function compose(p, bookId, draft) {
   );
 }
 export function settings(p) {
+  const isGarden = p.stage === "garden";
   return (
     title("家庭设置", "孩子的档案") +
-    `<form class="sheet" id="settings"><label>昵称<input name="nick" maxlength="14" required value="${esc(p.nick)}"></label><label>花园伙伴<select name="avatar">${[["rabbit","兔兔"],["cat","小猫"],["bird","小鸟"]].map(([id,label])=>`<option value="${id}" ${p.avatar===id?"selected":""}>${label}</option>`).join("")}</select></label><label>学习阶段<select name="stage">${Object.keys(
+    `<form class="sheet" id="settings"><label>昵称<input name="nick" maxlength="14" required value="${esc(p.nick)}"></label><label>陪伴伙伴头像<select name="avatar">${[["rabbit","兔兔"],["cat","小猫"],["bird","小鸟"]].map(([id,label])=>`<option value="${id}" ${p.avatar===id?"selected":""}>${label}</option>`).join("")}</select></label><label>学习阶段<select name="stage" id="settingsStage">${Object.keys(
       stages,
     )
       .map(
@@ -128,7 +129,7 @@ export function settings(p) {
       )
       .join(
         "",
-      )}</select></label><label>新活动难度<select name="level">${["小班", "中班", "大班"].map((x) => `<option ${x === p.settings.level ? "selected" : ""}>${x}</option>`).join("")}</select></label><label class="check"><input type="checkbox" name="sound" ${p.settings.sound ? "checked" : ""}>语音引导</label><label class="check"><input type="checkbox" name="motion" ${p.settings.motion ? "checked" : ""}>花园动效</label><button class="btn primary">保存并返回孩子首页</button></form>${btn("deleteprofile", "删除孩子档案", "settings", "link")}`
+      )}</select></label><div id="gardenLevelRow" style="${isGarden ? "" : "display:none"}"><label>幼儿园活动难度<select name="level">${["小班", "中班", "大班"].map((x) => `<option ${x === (p.settings.level || "中班") ? "selected" : ""}>${x}</option>`).join("")}</select></label></div>${!isGarden ? `<p class="settings-stage-tip">${icon("sparkles")} 当前为${stages[p.stage][0]}阶段，微课与闯关题目将按「基础 → 进阶 → 挑战」自动匹配难度。</p>` : ""}<label class="check"><input type="checkbox" name="sound" ${p.settings.sound ? "checked" : ""}>语音引导与朗读</label><label class="check"><input type="checkbox" name="motion" ${p.settings.motion ? "checked" : ""}>界面与动画动效</label><button class="btn primary">保存并返回孩子首页</button></form>${btn("deleteprofile", "删除孩子档案", "settings", "link")}`
   );
 }
 export function pocketPage(p){

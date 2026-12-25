@@ -2,10 +2,10 @@ import {btn,title,icon} from './ui.js';
 import {esc,stages,dateKey,stageBooks} from './model.js';
 import {lessons,diagram,subjects,causeKinds,lessonRead} from './lessons.js';
 import {weekRange, aiReportSection} from './parent.js';
-import {seedJournal} from './journal.js';
+import {seedJournal, stickerGarden} from './journal.js';
 import {renderStudioHome} from './studio.js';
-import {renderAnalyticsDashboard} from './analytics.js';
-import {buildStageAnalytics, stageKnowledgePoints, studioState} from './mastery.js';
+import {stageKnowledgePoints, studioState} from './mastery.js';
+import {renderBuddyGuide, renderDailyAdventure, renderMedalsHub} from './buddy.js';
 
 export const curriculum=(p,subject='')=>[...lessons,...(p.aiLessons||[])].filter(l=>l.stage===p.stage&&(!subject||l.subject===subject));
 export const stageSubjects=p=>subjects[p.stage]||[];
@@ -104,13 +104,18 @@ export function challengePage(p){
 }
 
 /* ---------- 学生首页 ---------- */
-const navLabels={
-  primary:['章节手册','AI 教材工坊','章节闯关','我的课本','错题回顾','学情分析','复习日历'],
-  junior:['专题目录','AI 教材工坊','专题练习','我的课本','错题归因','学情分析','复习计划'],
-  senior:['研习目录','AI 教材工坊','专题强化','我的课本','错题归因','学情分析','复习计划'],
+const coreNav=[
+  ['lessons','compass','今日冒险'],
+  ['studio','camera','拍课本问小芽'],
+  ['challenge','trophy','趣味闯关'],
+  ['medals','medal','勋章花园'],
+];
+const toolNavLabels={
+  primary:[['books','book-open','我的课本'],['errors','rotate-ccw','再试一次'],['plan','clock','复习日历']],
+  junior:[['books','book-open','我的课本'],['errors','rotate-ccw','错题回顾'],['plan','clock','复习计划']],
+  senior:[['books','book-open','我的课本'],['errors','rotate-ccw','错题归因'],['plan','clock','复习计划']],
 };
-const navIcons=['notebook','sparkles','trophy','book-open','rotate-ccw','map','clock'];
-export const schoolTabs=['lessons','studio','challenge','books','errors','analytics','plan'];
+export const schoolTabs=['lessons','studio','challenge','medals','books','errors','plan'];
 function weekDays(p){
   const [a,b]=weekRange(p,0);
   return new Set(p.records.filter(r=>r.stage===p.stage&&r.day>=a&&r.day<=b).map(r=>r.day)).size;
@@ -123,23 +128,20 @@ export function schoolHome(p,tab,view={}){
   const st=schoolState(p),ls=curriculum(p),today=dateKey(Date.now(),p.zone),primary=p.stage==='primary',senior=p.stage==='senior';
   const subject=stageSubjects(p).includes(view.subject)?view.subject:'';
   const recent=l=>st.history.filter(h=>h.lesson===l.id).at(-1);
-  const labels=navLabels[p.stage]||navLabels.junior;
-  const nav=schoolTabs.map((k,i)=>btn('schooltab:'+k,labels[i],navIcons[i],tab===k?'chosen':'',`aria-pressed="${tab===k}"`)).join('');
+  const mainNav=coreNav.map(([k,ic,label])=>btn('schooltab:'+k,label,ic,tab===k?'chosen':'',`aria-pressed="${tab===k}"`)).join('');
+  const tools=(toolNavLabels[p.stage]||toolNavLabels.primary).map(([k,ic,label])=>btn('schooltab:'+k,label,ic,tab===k?'chosen quiet-pill':'quiet-pill',`aria-pressed="${tab===k}"`)).join('');
   const chips=(act,all,list,current,count=()=>'')=>`<div class="actions subject-chips" role="group">${[['',all],...list.map(s=>[s,s])].map(([k,v])=>btn(act+':'+(k||'all'),v+count(k),'',current===k?'chosen':'',`aria-pressed="${current===k}"`)).join('')}</div>`;
   let body='';
   if(tab==='studio')body=renderStudioHome(p,view.studioUi||{});
-  if(tab==='analytics'){
-    const analytics=buildStageAnalytics(p,stageKnowledgePoints(p),ls,today);
-    body=renderAnalyticsDashboard(p,analytics,{subjectFilter:view.anSubject||'',aiBusy:Boolean(view.aiBusy),standalone:false});
-  }
-  if(tab==='books')body=stageBooks(p).filter(b=>b.units.some(u=>u.ready)).map(b=>`<section><h2>${esc(b.title)}</h2>${b.units.filter(u=>u.ready).map(u=>`<div class="listrow"><span><b>${esc(u.title)}</b><small>教材原文 · 第 ${u.page} 页</small></span>${btn(`extract:${b.id}:${u.id}`,'阅读','book-open')}</div>`).join('')}</section>`).join('')||'<p class="study-empty">尚无已开放的课文。家长可在教材书架导入 PDF 并核对原页，或在「AI 教材工坊」直接拆解。</p>';
+  if(tab==='medals')body=renderMedalsHub(p,stickerGarden(p,view.offer,view.moving,{embedded:true}));
+  if(tab==='books')body=stageBooks(p).filter(b=>b.units.some(u=>u.ready)).map(b=>`<section><h2>${esc(b.title)}</h2>${b.units.filter(u=>u.ready).map(u=>`<div class="listrow"><span><b>${esc(u.title)}</b><small>教材原文 · 第 ${u.page} 页</small></span>${btn(`extract:${b.id}:${u.id}`,'阅读','book-open')}</div>`).join('')}</section>`).join('')||'<p class="study-empty">尚无已开放的课文。家长可在教材书架导入 PDF 并核对原页，或在「拍课本问小芽」直接拍图学习。</p>';
   if(tab==='lessons'){
     const shown=curriculum(p,subject);
-    body=chips('schoolsubject',primary?'全部学科':'全部',stageSubjects(p),subject,k=>` ${curriculum(p,k).length}`)+shown.map((l,i)=>`<button class="chapter-row" data-act="lesson:${l.id}"><span class="folio">${String(i+1).padStart(2,'0')}</span><span><small><span class="subject-tag">${esc(l.subject)}</span>${l.ai?'<span class="ai-badge">AI</span>':''}${esc(l.topic)} · ${esc(l.goal)}</small><b>${esc(l.title)}</b></span><span class="chapter-state">${st.work[l.id]?.answer==null&&st.work[l.id]?'继续学习':recent(l)?(recent(l).correct?'已掌握 · 查看':'查看记录'):'打开'}</span>${icon('chevron-right')}</button>`).join('');
+    body=renderDailyAdventure(p,{includeGuide:true})+chips('schoolsubject',primary?'全部学科':'全部',stageSubjects(p),subject,k=>` ${curriculum(p,k).length}`)+shown.map((l,i)=>`<button class="chapter-row" data-act="lesson:${l.id}"><span class="folio">${String(i+1).padStart(2,'0')}</span><span><small><span class="subject-tag">${esc(l.subject)}</span>${l.ai?'<span class="ai-badge">AI</span>':''}${esc(l.topic)} · ${esc(l.goal)}</small><b>${esc(l.title)}</b></span><span class="chapter-state">${st.work[l.id]?.answer==null&&st.work[l.id]?'继续学习':recent(l)?(recent(l).correct?'已掌握 · 查看':'查看记录'):'打开'}</span>${icon('chevron-right')}</button>`).join('');
   }
   if(tab==='challenge'){
     const c=st.challenge,open=c&&!c.done;
-    body=`<p class="study-intro">${primary?'从学过的微课里抽 5 道题连续闯关，答完一起看结果。每天首次完成奖励 3 颗种子。':'从已学专题中抽题做一组综合练习，错题自动归因并进入复习计划。每天首次完成奖励 3 颗种子。'}</p>${open?`<div class="listrow resume-row"><span><small>进行中 · ${esc(c.subject||'综合')}</small><b>第 ${c.step+1} / ${c.items.length} 题</b></span>${btn('challengeresume','继续','arrow-right','primary')}</div>`:''}`+[['',primary?'综合闯关':'综合练习'],...stageSubjects(p).map(s=>[s,s])].map(([s,label])=>{const n=challengePool(p,s).length,total=curriculum(p,s).length;return total?`<div class="listrow"><span><small>已学 ${n} / ${total} 课</small><b>${esc(label)}</b></span>${n?btn('challengestart:'+(s||'all'),open?'重新开始':'开始','play'):'<small class="muted">先学一课</small>'}</div>`:'';}).join('');
+    body=`<p class="study-intro">${primary?'从学过的微课里抽 5 道题连续趣味闯关，答完一起看结果。每天首次完成奖励 3 颗小种子！':'从已学专题中抽题做一组综合挑战，错题自动整理方便回顾。每天首次完成奖励 3 颗小种子。'}</p>${open?`<div class="listrow resume-row"><span><small>进行中 · ${esc(c.subject||'综合')}</small><b>第 ${c.step+1} / ${c.items.length} 题</b></span>${btn('challengeresume','继续','arrow-right','primary')}</div>`:''}`+[['',primary?'综合闯关':'综合练习'],...stageSubjects(p).map(s=>[s,s])].map(([s,label])=>{const n=challengePool(p,s).length,total=curriculum(p,s).length;return total?`<div class="listrow"><span><small>已学 ${n} / ${total} 课</small><b>${esc(label)}</b></span>${n?btn('challengestart:'+(s||'all'),open?'重新开始':'开始','play'):'<small class="muted">先学一课</small>'}</div>`:'';}).join('');
   }
   if(tab==='errors'){
     const wrong=st.history.map((h,i)=>({h,i})).filter(({h})=>!h.correct&&lessonOf(p,h.lesson));
@@ -158,10 +160,10 @@ export function schoolHome(p,tab,view={}){
     body=(due.length?`<p class="study-intro">到期 ${due.filter(l=>recent(l).due<=today).length} 课；答对的课程会排到隔天回顾。</p>`:'')+due.map(l=>`<div class="listrow"><span><small>${recent(l).due<=today?'现在可以复习':'建议 '+recent(l).due+' 复习'} · ${esc(l.subject)}</small><b>${l.goal}</b></span>${btn('reviewlesson:'+l.id,'换题练习','rotate-ccw')}</div>`).join('')||'<p class="study-empty">学完一课，就会留下下一次复习的日期。</p>';
   }
   const resume=ls.find(l=>l.id===st.last && st.work[l.id]?.answer==null);
-  const kicker=primary?'FIELD NOTES / 小学探索手册':senior?'DEEP RESEARCH DESK / 高中深度研习台':'STUDY DESK / 初中学习工作台';
-  const summaryIcon=primary?'backpack':senior?'sparkles':'telescope';
+  const summaryIcon=primary?'backpack':senior?'graduation-cap':'telescope';
   const studioAttemptCount=studioState(p).attempts.filter(a=>a.stage===p.stage).length;
-  return `<div class="school ${p.stage}">${title(kicker,stages[p.stage][1],`${esc(p.nick)} · ${stageSubjects(p).join(' · ')} 多模态 AI 自学`)}<div class="study-summary">${icon(summaryIcon)}<span>已学习 <b>${ls.filter(recent).length} / ${ls.length}</b> 课</span><span>AI 知识点 <b>${stageKnowledgePoints(p).length}</b> 个</span><span>${st.history.length + studioAttemptCount} 次作答</span><span>本周学习 <b>${weekDays(p)}</b> 天</span>${resume?btn('lesson:'+resume.id,'接着学','arrow-right'):''}</div><div class="actions study-nav">${nav}</div><div class="study-list">${body}</div>${btn('gate','设置与切换学段','settings','link')}</div>`;
+  const standaloneGuide = !['lessons','studio','medals'].includes(tab) ? renderBuddyGuide(p) : '';
+  return `<div class="school ${p.stage}">${title('',stages[p.stage][1],`${esc(p.nick)} · ${stageSubjects(p).join(' · ')} · AI 学伴小芽陪你学`)}<div class="study-summary"><span class="summary-lead">${icon(summaryIcon)}</span><span class="summary-pill">已探索 <b>${ls.filter(recent).length} / ${ls.length}</b> 课</span><span class="summary-pill">发现宝盒 <b>${stageKnowledgePoints(p).length}</b> 卡片</span><span class="summary-pill"><b>${st.history.length + studioAttemptCount}</b> 次闯关</span><span class="summary-pill">本周打卡 <b>${weekDays(p)}</b> 天</span>${resume?btn('lesson:'+resume.id,'接着学','arrow-right'):''}</div><div class="study-nav-bar"><div class="actions study-nav study-nav-main" aria-label="核心板块">${mainNav}</div></div>${standaloneGuide}<div class="study-list">${body}</div><div class="actions study-nav-tools" aria-label="书包小工具"><span class="tools-label">${icon('backpack')} 书包小工具：</span>${tools}</div>${btn('gate','家长空间与学段设置','settings','link')}</div>`;
 }
 export function schoolLesson(p,l){
   const st=schoolState(p),w=st.work[l.id],q=l.questions[w.q],done=w.answer!=null,correct=done&&w.answer===q[2],cause=done&&!correct?causeOf(l,w.q,w.answer):null;

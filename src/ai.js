@@ -180,10 +180,30 @@ export async function chatJson({ messages, temperature = 0.3, maxTokens = 2400, 
     const base = cfg.baseUrl.replace(/\/+$/, "");
     if (/generativelanguage\.googleapis\.com/i.test(base) || presetInfo.provider === "gemini-api") {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model || "gemini-2.5-flash")}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const systemParts = (messages || []).filter((m) => m.role === "system").map((m) => ({ text: String(m.content || "") }));
+      const systemParts = (messages || [])
+        .filter((m) => m.role === "system" && String(m.content || "").trim())
+        .map((m) => ({ text: String(m.content || "") }));
       const contents = (messages || [])
         .filter((m) => m.role !== "system")
-        .map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content || "") }] }));
+        .map((m) => {
+          const parts = [];
+          if (Array.isArray(m.images)) {
+            for (const img of m.images) {
+              if (img?.data) {
+                parts.push({
+                  inlineData: {
+                    mimeType: String(img.mimeType || "image/jpeg").trim(),
+                    data: String(img.data).trim().replace(/^data:[^;]+;base64,/, ""),
+                  },
+                });
+              }
+            }
+          }
+          const txt = String(m.content || "").trim();
+          if (txt) parts.push({ text: txt });
+          return { role: m.role === "assistant" ? "model" : "user", parts };
+        })
+        .filter((c) => c.parts.length > 0);
       const gBody = {
         contents,
         generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: "application/json" },
@@ -725,7 +745,7 @@ export async function decomposeTextbook({ title, text, stage = "primary", subjec
   });
 
   const rawPoints = Array.isArray(json?.knowledgePoints) ? json.knowledgePoints : [];
-  if (!rawPoints.length) throw new Error("DeepSeek 未拆解出有效知识点，请补充更完整的教材正文后重试。");
+  if (!rawPoints.length) throw new Error("AI 未拆解出有效知识点，请补充更完整的教材正文后重试。");
   const knowledgePoints = rawPoints.slice(0, 4).map((kp, idx) =>
     validateKnowledgePoint({ ...kp, sourceBook: title }, stage, title, idx),
   );
@@ -860,6 +880,371 @@ export async function askAiTutor({ kp, question }) {
     model,
   };
 }
+
+/* ---------- Gemini Vision 拍课本识图 & 离线拍照宝盒 ---------- */
+
+export async function compressImageToBase64(file, maxEdge = 1280, quality = 0.82) {
+  if (!file) throw new Error("请先选择一张课本或作业照片。");
+  if (typeof document === "undefined" || typeof Image === "undefined") {
+    throw new Error("当前运行环境不支持浏览器图片压缩。");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      const timer = setTimeout(() => reject(new Error("读取图片超时，请换一张清晰的照片再试。")), 12000);
+      el.onload = () => {
+        clearTimeout(timer);
+        resolve(el);
+      };
+      el.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("无法识别这张图片格式，请上传 JPG、PNG 或手机拍照。"));
+      };
+      el.src = objectUrl;
+    });
+
+    const srcW = Math.max(1, img.naturalWidth || img.width || 800);
+    const srcH = Math.max(1, img.naturalHeight || img.height || 600);
+    const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+    const width = Math.max(1, Math.round(srcW * scale));
+    const height = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    const data = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+    return {
+      mimeType: "image/jpeg",
+      data,
+      dataUrl,
+      width,
+      height,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function ensureMinimumQuestions(kp) {
+  if ((kp.questions || []).length >= 3) return kp;
+  const fallbacks = [
+    {
+      dimension: "概念理解",
+      difficulty: "基础",
+      stem: `关于「${kp.title}」，下面哪一句最符合核心规律？`,
+      options: [kp.summary.slice(0, 34), "完全随机没有任何规律", "无论条件怎么变结果都相反"],
+      correctIndex: 0,
+      hint: "想一想刚才小芽用动画展示的核心原理。",
+      explanation: kp.summary,
+      causes: [null, "概念混淆", "审题不清"],
+    },
+    {
+      dimension: "应用迁移",
+      difficulty: "进阶",
+      stem: `用生活中的比喻来理解「${kp.title}」，最贴切的是？`,
+      options: ["不需要观察条件直接猜", kp.analogy.slice(0, 34), "把所有步骤反过来做"],
+      correctIndex: 1,
+      hint: "回想一下生活类比小卡片里的例子哦。",
+      explanation: kp.analogy,
+      causes: ["方法不当", null, "概念混淆"],
+    },
+    {
+      dimension: "易错辨析",
+      difficulty: "进阶",
+      stem: `探索「${kp.title}」时，我们最需要注意避开哪个小误区？`,
+      options: [
+        (kp.pitfalls?.[0] || "只背结论却忽略了前提条件").slice(0, 34),
+        "多观察一步一步的变化",
+        "用自己的话讲给小芽听",
+      ],
+      correctIndex: 0,
+      hint: "看看小芽提醒的易错点是什么。",
+      explanation: kp.pitfalls?.[0] || "理解前提条件和变化过程，才不会掉进小陷阱。",
+      causes: [null, "审题不清", "审题不清"],
+    },
+  ];
+  const existing = [...(kp.questions || [])];
+  for (let i = existing.length; i < 3; i++) {
+    const q = validateKnowledgeQuestion(fallbacks[i], kp.id, i);
+    if (q) existing.push(q);
+  }
+  kp.questions = existing;
+  return kp;
+}
+
+export async function analyzeTextbookImage({ image, question = "", stage = "primary" } = {}) {
+  const cleanData = String(image?.data || "").trim().replace(/^data:[^;]+;base64,/, "");
+  if (!cleanData) throw new Error("请先拍照或选择一张课本、绘本、作业图片。");
+  const mimeType = String(image?.mimeType || "image/jpeg").trim();
+  const stageDesc =
+    stage === "garden"
+      ? "幼儿园（3-6岁，用温暖童话短句，像大姐姐/小精灵一样哄着启发）"
+      : stage === "primary"
+        ? "小学（6-12岁，用直观生活比喻、亲切有趣的儿童语言）"
+        : stage === "junior"
+          ? "初中（讲清关键线索、因果推导与常见误区）"
+          : "高中（严谨建模、讲透物理/数学/学科本质与推演思路）";
+  const validSubjects = subjects[stage] || ["科学启蒙", "生活认知", "数感空间", "语言表达"];
+  const userQ = String(question || "").trim().slice(0, 300);
+
+  const { json, model } = await chatJson({
+    temperature: 0.35,
+    maxTokens: 3200,
+    messages: [
+      {
+        role: "system",
+        content: [
+          `你是「小小发现园」的 AI 学伴「小芽」，面向${stageDesc}识别课本插图、绘本页或作业照片。`,
+          "严格教育原则：",
+          "1）绝不直接代写作业或让孩子照抄冷冰冰的答案！如果是作业题，先夸奖孩子主动观察，给关键观察线索与分步思考方法（tutorReply），再给出一句引导孩子自己核对的小追问（followUp）；如果是课本/绘本页，用生动有趣的语言讲透画面里的知识秘密。",
+          "2）同步将该照片背后的核心知识点提炼为一个完整的结构化 knowledgePoint，包含：3~4 步动态动画（animation）、思维导图图解（diagram，至少 4 个节点）、可交互 3D 场景（scene3d，5~8 个立体几何构件）以及 3 道趣味闯关题（分别覆盖「概念理解」「应用迁移」「易错辨析」）。",
+          `3）knowledgePoint.subject 必须从：${validSubjects.join("、")} 中选择；animation.archetype 从 cycle、flow、compare、motion、balance、geometry 中选择；scene3d.objects 每项 type 从 box、sphere、cylinder、cone、pyramid、ring、plane、arrow、line、curve 中选择；questions 中 causes 正确项填 null，错误项从 ${causeList.join("、")} 中选择。`,
+          "只输出严格合法的 JSON 对象，不要附加任何 Markdown 说明：",
+          "{",
+          '  "tutorReply": "小芽温柔启发式的看图讲解与思考线索（60-180字）",',
+          '  "followUp": "一句引导孩子自己核对或动脑筋的小追问（15-45字）",',
+          '  "knowledgePoint": {',
+          '    "title": "照片对应的核心知识点标题（6-18字）",',
+          `    "subject": "${validSubjects[0]}",`,
+          '    "topic": "所属专题",',
+          '    "difficulty": "基础",',
+          '    "summary": "一句话核心规律",',
+          '    "analogy": "贴近儿童生活的趣味类比",',
+          '    "keyFormula": "关键口诀或公式（可留空）",',
+          '    "pitfalls": ["容易搞错的小地方1", "容易搞错的小地方2"],',
+          '    "animation": { "archetype": "flow", "steps": [{ "title": "第1步", "caption": "发生了什么", "visualTag": "关键词", "metric": "状态" }] },',
+          '    "diagram": { "center": "中心概念", "nodes": [{ "id": "n1", "label": "节点", "detail": "通俗说明", "role": "原理" }] },',
+          '    "scene3d": { "title": "3D模型标题", "caption": "转一转看看立体结构", "objects": [{ "type": "sphere", "pos": [0,0.2,0], "radius": 0.5, "color": "#5f9c88", "anim": "pulse", "label": "核心" }] },',
+          '    "questions": [{ "dimension": "概念理解", "difficulty": "基础", "stem": "趣味题干", "options": ["选项A","选项B","选项C"], "correctIndex": 0, "hint": "温柔小提示", "explanation": "易懂解析", "causes": [null,"概念混淆","审题不清"] }]',
+          "  }",
+          "}",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: userQ
+          ? `学段：${stageDesc}\n孩子看着这张照片问：「${userQ}」\n请仔细看图，用小芽启发式童趣语言回应并生成完整多模态知识点 JSON。`
+          : `学段：${stageDesc}\n孩子拍下了这张课本/作业页，请仔细看图，用小芽启发式童趣语言讲解关键线索，并生成完整多模态知识点 JSON。`,
+        images: [{ mimeType, data: cleanData }],
+      },
+    ],
+  });
+
+  const rawKp = json?.knowledgePoint && typeof json.knowledgePoint === "object" ? json.knowledgePoint : json;
+  const tutorReply =
+    clean(json?.tutorReply, 260) ||
+    `小芽看清这张图啦！它讲的是「${clean(rawKp?.title, 24) || "有趣的科学发现"}」：先找到图里的关键条件，再一步步看它的变化规律，千万不用死记硬背哦！`;
+  const followUp =
+    clean(json?.followUp, 110) || "看完了下面的动画和 3D 模型后，你能用自己的话讲给小芽听吗？";
+
+  const kp = ensureMinimumQuestions(
+    validateKnowledgePoint(
+      {
+        ...rawKp,
+        sourceBook: "拍课本识图",
+      },
+      stage,
+      "拍课本新发现",
+      0,
+    ),
+  );
+  kp.fromPhoto = true;
+  kp.sourceImage = image?.dataUrl || "";
+  kp.tutorReply = tutorReply;
+  kp.photoReply = tutorReply;
+  kp.photoFollowUp = followUp;
+
+  return {
+    tutorReply,
+    followUp,
+    knowledgePoint: kp,
+    model,
+  };
+}
+
+const PHOTO_DEMO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
+  <rect width="640" height="400" rx="22" fill="#fdf8ea"/>
+  <rect x="18" y="18" width="604" height="364" rx="16" fill="#eaf5f9" stroke="#c8d8c8" stroke-width="3"/>
+  <circle cx="96" cy="88" r="40" fill="#ffd25a"/>
+  <g stroke="#f4b740" stroke-width="4" stroke-linecap="round">
+    <line x1="150" y1="88" x2="245" y2="128"/>
+    <line x1="146" y1="108" x2="240" y2="148"/>
+    <line x1="138" y1="68" x2="250" y2="108"/>
+  </g>
+  <path d="M292 78 C324 124 342 152 342 176 A50 50 0 1 1 242 176 C242 152 260 124 292 78 Z" fill="#9bd8f4" stroke="#4f8fb0" stroke-width="3.5"/>
+  <ellipse cx="276" cy="158" rx="10" ry="18" fill="#ffffff" opacity="0.65"/>
+  <path d="M336 164 Q455 150 568 232" fill="none" stroke="#ef6b5b" stroke-width="10" stroke-linecap="round"/>
+  <path d="M336 172 Q452 162 560 244" fill="none" stroke="#f5a64b" stroke-width="10" stroke-linecap="round"/>
+  <path d="M336 180 Q448 174 552 256" fill="none" stroke="#f4d35e" stroke-width="10" stroke-linecap="round"/>
+  <path d="M336 188 Q444 186 544 268" fill="none" stroke="#7bc47f" stroke-width="10" stroke-linecap="round"/>
+  <path d="M336 196 Q440 198 536 280" fill="none" stroke="#5da9e9" stroke-width="10" stroke-linecap="round"/>
+  <path d="M336 204 Q436 210 528 292" fill="none" stroke="#8b78cc" stroke-width="10" stroke-linecap="round"/>
+  <rect x="42" y="276" width="556" height="86" rx="14" fill="#fffdf6" stroke="#d5dec8" stroke-width="2"/>
+  <text x="64" y="310" font-family="Microsoft YaHei, sans-serif" font-size="22" font-weight="700" fill="#28463e">自然课本第 12 页 · 雨后彩虹的秘密</text>
+  <text x="64" y="342" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#4c645a">阳光照进空气里的小水滴，发生折射与反射，白光就分成了七种漂亮的颜色！</text>
+</svg>`;
+
+export const OFFLINE_PHOTO_DEMO = (() => {
+  const imageDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(PHOTO_DEMO_SVG)}`;
+  const tutorReply =
+    "小芽看清你的课本照片啦！这是《雨后彩虹的秘密》：看似白色的太阳光，其实藏着红橙黄绿蓝靛紫七种颜色。当雨后空气里飘着许多透明小水滴时，每个小水滴就像一座迷你三棱镜，把阳光拐了个弯（折射和反射），七彩颜色就排队跑出来啦！";
+  const followUp =
+    "想一想：如果你想在花园里用喷水壶造出一道小彩虹，我们应该背对着太阳喷水，还是面对着太阳喷水呢？";
+  const knowledgePoint = ensureMinimumQuestions(
+    validateKnowledgePoint(
+      {
+        id: "photo-demo-rainbow",
+        title: "雨后彩虹与光的色散秘密",
+        subject: "科学",
+        topic: "光与色彩",
+        difficulty: "基础",
+        summary: "白色的太阳光由七种色光混合而成；雨后阳光进入空气中的小水滴发生折射和反射，不同颜色的光偏折角度不同，就展开成了七色彩虹。",
+        analogy: "小水滴就像滑梯分流器：原本手拉手一起跑的白光小朋友滑进去后，红光拐弯小、紫光拐弯大，出来就排成了整齐的七彩彩虹队！",
+        keyFormula: "阳光（白光）+ 空气小水滴 → 折射与反射 → 七色彩虹（背对太阳看）",
+        pitfalls: [
+          "误以为太阳光本来就只有一种颜色（其实白光是复合光）",
+          "面对着太阳找彩虹（彩虹总是在太阳相反的方向出现哦）",
+        ],
+        prerequisites: ["光沿直线传播", "认识七种常见颜色"],
+        animation: {
+          archetype: "flow",
+          steps: [
+            {
+              title: "雨后飘满小水滴",
+              caption: "阵雨刚停、太阳出来时，空气里悬浮着成千上万颗透明的小水滴。",
+              visualTag: "阳光 + 小水滴",
+              metric: "两个必备条件",
+            },
+            {
+              title: "白光进水滴拐弯",
+              caption: "太阳光斜着照进小水滴，发生折射与水滴内壁反射，不同颜色偏折角度不一样。",
+              visualTag: "折射与色散",
+              metric: "红光偏折小 · 紫光大",
+            },
+            {
+              title: "背对太阳看彩虹",
+              caption: "七色光从水滴射出进入我们的眼睛，背对着太阳就能看见弯弯的彩虹桥！",
+              visualTag: "七色光排队",
+              metric: "红橙黄绿蓝靛紫",
+            },
+          ],
+        },
+        diagram: {
+          center: "彩虹是怎么来的",
+          nodes: [
+            { id: "n1", label: "白光藏着七色", detail: "太阳光看起来是白色，其实混合了红橙黄绿蓝靛紫。", role: "原理" },
+            { id: "n2", label: "雨后有阳光", detail: "既有充足阳光，空气里又有许多悬浮小水滴。", role: "条件" },
+            { id: "n3", label: "水滴当三棱镜", detail: "光进出小水滴时折射拐弯，把不同颜色的光分开。", role: "结论" },
+            { id: "n4", label: "喷壶造彩虹", detail: "晴天背对太阳向空中喷细水雾，也能看到迷你彩虹！", role: "案例" },
+            { id: "n5", label: "别朝太阳找", detail: "彩虹一定出现在太阳的对面，面对太阳是看不到的。", role: "易错" },
+          ],
+        },
+        scene3d: {
+          title: "3D 阳光穿过小水滴色散模型",
+          caption: "拖动旋转看看金色阳光照进透明大水滴后，怎样分成彩色光束！",
+          camera: { yaw: 0.56, pitch: 0.3, zoom: 1.05 },
+          objects: [
+            { type: "plane", pos: [0, -1.15, 0], size: [4.2, 0.06, 2.8], color: "#cfe5c9", opacity: 0.55 },
+            { type: "sphere", pos: [-1.82, 1.22, 0], radius: 0.36, color: "#ffd25a", anim: "pulse", label: "太阳白光" },
+            { type: "arrow", from: [-1.38, 1.0, 0], to: [-0.36, 0.32, 0], color: "#f2b84b" },
+            { type: "sphere", pos: [0, 0.22, 0], radius: 0.62, color: "#8ed3f4", opacity: 0.48, anim: "bob", label: "透明水滴" },
+            { type: "arrow", from: [0.38, 0.34, 0], to: [1.78, 0.86, 0.32], color: "#ef6b5b", label: "红光" },
+            { type: "arrow", from: [0.38, 0.2, 0], to: [1.78, 0.14, 0], color: "#7bc47f" },
+            { type: "arrow", from: [0.38, 0.06, 0], to: [1.78, -0.64, -0.32], color: "#8b78cc", label: "紫光" },
+          ],
+        },
+        questions: [
+          {
+            dimension: "概念理解",
+            difficulty: "基础",
+            stem: "雨过天晴天空出现彩虹，主要是因为阳光遇到空气中的小水滴发生了什么？",
+            options: ["小水滴自己会发光染色", "阳光在小水滴里折射与反射，分散成七色光", "云朵把天空涂成了彩色"],
+            correctIndex: 1,
+            hint: "回想一下小水滴像一座迷你三棱镜哦！",
+            explanation: "太阳白光进入小水滴发生折射和反射，不同颜色光偏折角度不同，分散成七色彩虹。",
+            causes: ["概念混淆", null, "概念混淆"],
+          },
+          {
+            dimension: "应用迁移",
+            difficulty: "进阶",
+            stem: "晴朗的下午，小芽想用浇花喷雾壶在院子里造出一道小彩虹，应该怎么站？",
+            options: ["背对着太阳往前方喷水雾", "正对着太阳往太阳方向喷", "躲在没有阳光的黑屋子里喷"],
+            correctIndex: 0,
+            hint: "阳光需要从你身后照向前方的小水雾，反射回你的眼睛里。",
+            explanation: "背对太阳喷水雾，阳光从背后射入前方水滴并反射折射回人眼，就能看到迷你彩虹啦！",
+            causes: [null, "方法不当", "审题不清"],
+          },
+          {
+            dimension: "易错辨析",
+            difficulty: "进阶",
+            stem: "关于太阳光和彩虹，下面哪句话说得最准确？",
+            options: [
+              "太阳光本来只有黄色，是被雨水染成七色的",
+              "哪怕半夜没有光，只要下雨就会有彩虹",
+              "看似白色的太阳光其实是由多种颜色的光混合而成的",
+            ],
+            correctIndex: 2,
+            hint: "白光就像好几种颜色手拉手合在一起的大家庭哦。",
+            explanation: "太阳白光是由红橙黄绿蓝靛紫等色光组成的复合光，水滴只是把它们分开了。",
+            causes: ["概念混淆", "审题不清", null],
+          },
+        ],
+        sourceBook: "拍课本示例 · 自然绘本第 12 页",
+      },
+      "primary",
+      "雨后彩虹与光的色散秘密",
+      0,
+    ),
+  );
+  knowledgePoint.fromPhoto = true;
+  knowledgePoint.sourceImage = imageDataUrl;
+  knowledgePoint.tutorReply = tutorReply;
+  knowledgePoint.photoReply = tutorReply;
+  knowledgePoint.photoFollowUp = followUp;
+  return {
+    title: "自然课本第 12 页 · 雨后彩虹的秘密",
+    question: "为什么雨停了太阳出来，天上会出现弯弯的彩虹呀？",
+    imageDataUrl,
+    tutorReply,
+    followUp,
+    model: "小芽离线识图示范",
+    knowledgePoint,
+  };
+})();
+
+export function buildPhotoDemoForStage(stage = "primary") {
+  const validSubjects = subjects[stage] || ["科学启蒙", "生活认知", "数感空间", "语言表达"];
+  const cloned = structuredClone(OFFLINE_PHOTO_DEMO.knowledgePoint);
+  const nextId = `photo-demo-rainbow-${stage}`;
+  cloned.stage = stage;
+  cloned.id = nextId;
+  cloned.sourceImage = OFFLINE_PHOTO_DEMO.imageDataUrl;
+  cloned.tutorReply = OFFLINE_PHOTO_DEMO.tutorReply;
+  cloned.photoReply = OFFLINE_PHOTO_DEMO.tutorReply;
+  cloned.photoFollowUp = OFFLINE_PHOTO_DEMO.followUp;
+  if (Array.isArray(cloned.questions)) {
+    cloned.questions = cloned.questions.map((q, idx) => ({
+      ...q,
+      id: `${nextId}-q${idx + 1}`,
+      kpId: nextId,
+    }));
+  }
+  if (!validSubjects.includes(cloned.subject)) {
+    cloned.subject = validSubjects.find((s) => /科学|物理/.test(s)) || validSubjects[0];
+  }
+  return {
+    ...OFFLINE_PHOTO_DEMO,
+    knowledgePoint: cloned,
+  };
+}
+
 
 // Offline-ready rich multimodal textbook decomposition packs for instant experience across all 4 stages.
 export const SAMPLE_MULTIMODAL_PACKS = {
