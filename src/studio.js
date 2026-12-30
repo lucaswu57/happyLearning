@@ -13,6 +13,7 @@ import {
   studioState,
 } from "./mastery.js";
 import { sproutBuddySvg } from "./buddy.js";
+import { renderInquiryPanel } from "./live-panel.js";
 
 const CURIOSITY_CHIPS = {
   garden: [
@@ -225,6 +226,7 @@ export function renderStudioHome(p, ui = {}) {
         <div class="an-sec-head">
           <h2>${icon("compass")} 我的发现宝盒（${kps.length} 个知识卡片）</h2>
           <div class="actions">
+            ${btn("reading", "英语阅读小剧场", "book-open")}
             ${kps.length ? btn("studioverify", "混合趣味大闯关", "gamepad-2") : ""}
           </div>
         </div>
@@ -327,6 +329,8 @@ export function renderKnowledgePointView(p, kp, report, ui = {}) {
       </div>
 
       ${renderMultimodalViewer(kp, ui.mm)}
+
+      ${renderInquiryPanel(p, kp, { compact: true })}
 
       <section class="sheet studio-quiz-launcher">
         <div class="an-sec-head">

@@ -2,8 +2,12 @@ import { icon } from "./icons.js";
 import { pictures, flower } from "./art.js";
 import { stages, esc, balance } from "./model.js";
 import { bindBuddyIconRenderer, sproutBuddySvg, renderBuddyGuide, renderDailyAdventure } from "./buddy.js";
+import { bindLivePanelIcons } from "./live-panel.js";
+import { bindReadingIcons } from "./reading-stage.js";
 
 bindBuddyIconRenderer(icon);
+bindLivePanelIcons(icon);
+bindReadingIcons(icon);
 
 export { icon, pictures, flower };
 

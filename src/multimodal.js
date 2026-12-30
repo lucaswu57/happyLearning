@@ -103,11 +103,11 @@ export function renderMultimodalViewer(kp, uiState = {}) {
   `;
 }
 
-export function mountMultimodal3D(rootEl, kp, reducedMotion = false) {
+export function mountMultimodal3D(rootEl, kp, reducedMotion = false, onInteract = null) {
   const host = rootEl?.querySelector(".mm-3d-host");
   if (!host || !kp) return () => {};
   const scene = kp.scene3d?.objects?.length ? kp.scene3d : defaultScene3D(`${kp.title} ${kp.subject}`, kp.stage);
-  return mountScene3D(host, scene, { fallbackTitle: kp.title, reducedMotion });
+  return mountScene3D(host, scene, { fallbackTitle: kp.title, reducedMotion, onInteract });
 }
 
 export function downloadDiagramPng(svgEl, filename = "knowledge-diagram.png") {

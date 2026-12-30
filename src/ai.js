@@ -1550,3 +1550,183 @@ export const SAMPLE_MULTIMODAL_PACKS = {
   },
 };
 
+/* ---------- Reading Stage AI Generator (Livebook reading-stage skill) ---------- */
+
+const VALID_ENTITY_KINDS = new Set([
+  "sun", "cloud", "rain", "river", "flower", "bridge", "lantern", "boat", "person", "mountain", "camp", "star",
+]);
+const VALID_MOODS = new Set(["storybook", "mist", "night"]);
+const VALID_POS = new Set(["n.", "v.", "adj.", "adv.", "prep.", "pron.", "conj.", "art.", "det.", "aux."]);
+
+export function validateReadingLesson(raw, stage = "primary", fallbackTitle = "AI 英语阅读小剧场") {
+  if (!raw || typeof raw !== "object") return null;
+  const entities = (Array.isArray(raw.entities) ? raw.entities : [])
+    .slice(0, 6)
+    .map((e, i) => ({
+      id: String(e?.id || `ent-${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 20) || `ent-${i + 1}`,
+      name: String(e?.name || e?.word || `角色 ${i + 1}`).trim().slice(0, 14),
+      word: String(e?.word || e?.id || "scene").trim().slice(0, 24),
+      kind: VALID_ENTITY_KINDS.has(e?.kind) ? e.kind : ["sun", "person", "flower", "river", "cloud", "bridge"][i % 6],
+      x: Math.max(14, Math.min(86, Number(e?.x) || 20 + i * 16)),
+      y: Math.max(16, Math.min(82, Number(e?.y) || (i % 2 === 0 ? 32 : 68))),
+      scale: Math.max(0.8, Math.min(1.25, Number(e?.scale) || 1)),
+      color: typeof e?.color === "string" && /^#[0-9a-f]{3,6}$/i.test(e.color.trim()) ? e.color.trim() : "#6ca8c4",
+      motion: ["bob", "float", "glow", "flow", "sway", "climb", "none"].includes(e?.motion) ? e.motion : "bob",
+    }));
+  if (!entities.length) {
+    entities.push(
+      { id: "sun", name: "太阳", word: "sun", kind: "sun", x: 76, y: 22, scale: 1, color: "#f6bd41", motion: "glow" },
+      { id: "hero", name: "主角", word: "hero", kind: "person", x: 46, y: 58, scale: 1, color: "#4d7864", motion: "bob" },
+    );
+  }
+  const entIds = new Set(entities.map((e) => e.id));
+
+  const paragraphs = (Array.isArray(raw.paragraphs) ? raw.paragraphs : [])
+    .slice(0, 4)
+    .map((p) => {
+      const sentences = (Array.isArray(p?.sentences) ? p.sentences : [])
+        .slice(0, 6)
+        .map((s) => {
+          const text = String(s?.text || "").trim().slice(0, 240);
+          if (!text) return null;
+          const words = (Array.isArray(s?.words) ? s.words : [])
+            .slice(0, 14)
+            .map((w) => {
+              const wordStr = String(w?.w || "").trim().slice(0, 28);
+              if (!wordStr) return null;
+              const ent = entIds.has(w?.ent) ? w.ent : entities[0].id;
+              const ground = entIds.has(w?.ground) && w.ground !== ent ? w.ground : "";
+              return {
+                w: wordStr,
+                pos: VALID_POS.has(w?.pos) ? w.pos : "n.",
+                ipa: String(w?.ipa || "").trim().slice(0, 32),
+                mean: String(w?.mean || "本句关键词").trim().slice(0, 40),
+                chunk: w?.chunk ? String(w.chunk).trim().slice(0, 48) : "",
+                wb: w?.wb ? String(w.wb).trim().slice(0, 40) : "",
+                role: String(w?.role || "成分").trim().slice(0, 16),
+                ent,
+                ...(ground ? { ground } : {}),
+                ...(w?.replay ? { replay: true, replayTip: String(w.replayTip || `观看「${wordStr}」在舞台上的动作变化`).trim().slice(0, 64) } : {}),
+              };
+            })
+            .filter(Boolean);
+          const focusEntities = (Array.isArray(s?.focusEntities) ? s.focusEntities : [])
+            .filter((id) => entIds.has(id))
+            .slice(0, 3);
+          return {
+            text,
+            zh: String(s?.zh || "").trim().slice(0, 200),
+            focusEntities: focusEntities.length ? focusEntities : [entities[0].id],
+            words,
+          };
+        })
+        .filter(Boolean);
+      if (!sentences.length) return null;
+      return {
+        zh: String(p?.zh || sentences.map((x) => x.zh).filter(Boolean).join("")).trim().slice(0, 400),
+        mainIdea: String(p?.mainIdea || "情景推进").trim().slice(0, 50),
+        sentences,
+      };
+    })
+    .filter(Boolean);
+
+  if (!paragraphs.length) return null;
+
+  const anatomy = (Array.isArray(raw.anatomy) ? raw.anatomy : [])
+    .slice(0, 3)
+    .map((a) => {
+      const parts = (Array.isArray(a?.parts) ? a.parts : [])
+        .slice(0, 6)
+        .map((pt) => ({
+          kind: ["trunk", "mod", "next"].includes(pt?.kind) ? pt.kind : "trunk",
+          text: String(pt?.text || "").trim().slice(0, 100),
+          role: String(pt?.role || "句子成分").trim().slice(0, 18),
+          question: String(pt?.question || "").trim().slice(0, 36),
+          zh: String(pt?.zh || "").trim().slice(0, 60),
+          ent: entIds.has(pt?.ent) ? pt.ent : entities[0].id,
+        }))
+        .filter((pt) => pt.text);
+      if (!parts.length) return null;
+      return {
+        sentence: String(a?.sentence || parts.map((x) => x.text).join(" ")).trim().slice(0, 240),
+        zh: String(a?.zh || "").trim().slice(0, 200),
+        grammar: String(a?.grammar || "句子结构拆解").trim().slice(0, 50),
+        parts,
+      };
+    })
+    .filter(Boolean);
+
+  const exercises = (Array.isArray(raw.exercises) ? raw.exercises : [])
+    .slice(0, 4)
+    .map((ex) => {
+      if (ex?.type === "tf" && ex.statement) {
+        return {
+          type: "tf",
+          statement: String(ex.statement).trim().slice(0, 180),
+          answer: Boolean(ex.answer),
+          correction: String(ex.correction || "").trim().slice(0, 180),
+        };
+      }
+      if (ex?.type === "cloze" && ex.prompt && ex.answer && Array.isArray(ex.options) && ex.options.length >= 2) {
+        return {
+          type: "cloze",
+          prompt: String(ex.prompt).trim().slice(0, 180),
+          answer: String(ex.answer).trim().slice(0, 40),
+          options: ex.options.slice(0, 4).map((o) => String(o).trim().slice(0, 40)),
+          explain: String(ex.explain || "").trim().slice(0, 120),
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  return {
+    id: String(raw.id || `rs-ai-${Date.now().toString(36)}`).slice(0, 40),
+    stage: ["primary", "junior", "senior"].includes(stage) ? stage : "primary",
+    title: String(raw.title || fallbackTitle).trim().slice(0, 64),
+    zhTitle: String(raw.zhTitle || "AI 定制英语小剧场").trim().slice(0, 32),
+    topic: String(raw.topic || "AI 互动阅读").trim().slice(0, 24),
+    mood: VALID_MOODS.has(raw.mood) ? raw.mood : "storybook",
+    goal: String(raw.goal || "理解词块、空间/时间关系与句子主干结构").trim().slice(0, 72),
+    ai: true,
+    entities,
+    paragraphs,
+    anatomy,
+    exercises,
+  };
+}
+
+export async function generateReadingStageFromText({ passage, stage = "primary" }) {
+  const clean = String(passage || "").trim().slice(0, 1400);
+  if (clean.length < 15) throw new Error("请至少粘贴 1~2 句英文课文内容再生成小剧场哦。");
+  const stageName = STAGE_LABELS[stage] || "小学";
+
+  const { json, model } = await chatJson({
+    temperature: 0.3,
+    maxTokens: 3200,
+    messages: [
+      {
+        role: "system",
+        content: [
+          `你是「小小发现园」遵循 Livebook reading-stage 方法论的${stageName}英语互动阅读导演。`,
+          "请把给定的英文短文转化为一个「能停、能点、双向联动」的互动阅读小剧场 JSON：",
+          "1. 提取 3~5 个舞台核心实体 entities（kind 只能选 sun/cloud/rain/river/flower/bridge/lantern/boat/person/mountain/camp/star，坐标 x 在 16~84、y 在 18~80 之间拉开距离不重叠，word 为原文中叫它名字的英文词）；",
+          "2. 保留原句拆分为 paragraphs[].sentences[]，每句为 4~7 个关键词标注五行词卡（w/pos/ipa英式音标/mean本句母语义/chunk词块/wb构词/role句子成分/ent关联实体id/ground空间或时间参照实体id，有动作过程的动词或空间介词设 replay:true 并给 replayTip）；",
+          "3. 挑选 1~2 句重点句写入 anatomy（按 trunk 主干 / mod 修饰挂钩+question回答什么问题 / next 补充半句拆开）；",
+          "4. 设计 2~3 道读后练习 exercises（tf 判断+订正 与 cloze 选词填空）。",
+          "严格只输出合法 JSON 对象，字段：title, zhTitle, topic, mood(storybook/mist/night), goal, entities, paragraphs, anatomy, exercises。",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: `英文短文：\n${clean}`,
+      },
+    ],
+  });
+
+  const lesson = validateReadingLesson(json, stage, "AI 英语阅读小剧场");
+  if (!lesson) throw new Error("AI 返回的小剧场结构不完整，请再试一次。");
+  return { lesson, model };
+}
+
+

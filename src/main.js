@@ -82,7 +82,23 @@ import {
   generatePointQuestions,
   evaluateFeynmanExplanation,
   askAiTutor,
+  generateReadingStageFromText,
 } from './ai.js';
+import {
+  pickInquiryPredict,
+  markInquiryExplored,
+  setInquiryStep,
+  flipInquiryConclusion,
+  resetInquiry,
+} from './live-panel.js';
+import {
+  renderReadingStagePage,
+  getReadingLesson,
+  flattenSentences,
+  findWordCard,
+  findWordForEntity,
+  DEMO_ENGLISH_PASSAGES,
+} from './reading-stage.js';
 import {
   renderStudioHome,
   renderKnowledgePointView,
@@ -149,8 +165,68 @@ let activeKpId=null, studioQuiz=null, anSubject='';
 let mmState={mode:'animation',animStep:0,animPlaying:false,selectedNodeId:'',tutorHistory:[],tutorBusy:false};
 let kpQuizGenBusy=false, kpFeynmanBusy=false;
 let cleanup3D=null, mmAnimTimer=null;
+let readingState={
+  lessonId:'',
+  sentenceIdx:0,
+  playing:false,
+  playMode:'sentence',
+  speed:'normal',
+  showZh:false,
+  mood:'',
+  selectedWord:null,
+  activeEntity:'',
+  replaying:false,
+  anatomyIdx:0,
+  anatomySplit:0,
+  exAnswers:{},
+  aiBusy:false,
+  aiDraft:'',
+};
+let rsReplayTimer=null;
+function stopReadingPlayback(){
+  readingState.playing=false;
+  readingState.replaying=false;
+  if(rsReplayTimer){clearTimeout(rsReplayTimer);rsReplayTimer=null;}
+  window.speechSynthesis?.cancel();
+}
+function speakEnglish(text, rate=1, onEnd=null){
+  if(!text || !window.speechSynthesis){onEnd?.();return;}
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(String(text));
+  u.lang='en-GB';
+  u.rate=rate;
+  if(onEnd)u.onend=onEnd;
+  window.speechSynthesis.speak(u);
+}
+function startReadingSentence(idx){
+  const lesson=getReadingLesson(p,readingState.lessonId);
+  const sentences=flattenSentences(lesson);
+  if(!sentences.length)return;
+  const clamped=Math.max(0,Math.min(sentences.length-1,idx));
+  readingState.lessonId=lesson.id;
+  readingState.sentenceIdx=clamped;
+  readingState.playing=true;
+  readingState.selectedWord=null;
+  readingState.activeEntity='';
+  readingState.replaying=false;
+  draw();
+  const cur=sentences[clamped];
+  const rate=readingState.speed==='slow'?0.76:0.98;
+  speakEnglish(cur.text, rate, ()=>{
+    if(!readingState.playing || page!=='reading')return;
+    const next=sentences[clamped+1];
+    if(readingState.playMode==='sentence' || !next){
+      readingState.playing=false;draw();return;
+    }
+    if(readingState.playMode==='paragraph' && next.pIdx!==cur.pIdx){
+      readingState.playing=false;draw();return;
+    }
+    startReadingSentence(clamped+1);
+  });
+}
 function stopStudioTimers(){
   stopVoiceDictation();
+  stopReadingPlayback();
   if(cleanup3D){cleanup3D();cleanup3D=null;}
   if(mmAnimTimer){clearInterval(mmAnimTimer);mmAnimTimer=null;}
   mmState.animPlaying=false;
@@ -392,7 +468,7 @@ function go(dest) {
   if (
     p &&
     p.stage !== "garden" &&
-    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "challenge", "report", "shelf", "unit", "source", "extract", "ai", "kpview", "studioquiz", "analytics", "studio", "stickers"].includes(dest)
+    !["home", "gate", "parent", "settings", "remove", "family", "lesson", "reading", "challenge", "report", "shelf", "unit", "source", "extract", "ai", "kpview", "studioquiz", "analytics", "studio", "stickers"].includes(dest)
   )
     dest = "home";
   if (parents.includes(dest) && !adult) dest = "gate";
@@ -646,6 +722,7 @@ function content() {
       return renderAnalyticsDashboard(p,analytics,{subjectFilter:anSubject,aiBusy,standalone:true});
     }
     case "lesson":return schoolLesson(p,curriculum(p).find(l=>l.id===lessonId));
+    case "reading":return renderReadingStagePage(p,readingState);
     case "challenge":return challengePage(p);
     case "family":return familyPage(p);
     case 'extract':{
@@ -734,7 +811,14 @@ function draw() {
     const kp=findKp(activeKpId);
     if(kp){
       const reduced=p?.settings.motion===false || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      cleanup3D=mountMultimodal3D(root,kp,reduced);
+      cleanup3D=mountMultimodal3D(root,kp,reduced,()=>{
+        const prev=Boolean(p?._inquiry?.[kp.id]?.explored);
+        markInquiryExplored(p,kp.id);
+        if(!prev){
+          const panelEl=root.querySelector('.live-panel');
+          if(panelEl)panelEl.classList.add('is-explored-pulse');
+        }
+      });
     }
   }
   if(page==='voices'){
@@ -1073,11 +1157,13 @@ async function act(action) {
   }
   if(cmd==='mmanimstep' && page==='kpview'){
     mmState.animStep=Number(id)||0;
+    if(activeKpId)markInquiryExplored(p,activeKpId);
     draw();return;
   }
   if((cmd==='mmanimprev'||cmd==='mmanimnext') && page==='kpview'){
     const kp=findKp(activeKpId), len=kp?.animation?.steps?.length||1;
     mmState.animStep=Math.max(0,Math.min(len-1,mmState.animStep+(cmd==='mmanimnext'?1:-1)));
+    if(activeKpId)markInquiryExplored(p,activeKpId);
     draw();return;
   }
   if(cmd==='mmanimtoggle' && page==='kpview'){
@@ -1318,6 +1404,169 @@ async function act(action) {
     }
     return;
   }
+  // Livebook 3-Step Inquiry Panel actions (Predict -> Hands-on Explore -> Flip & Stamp)
+  if(p && ['lppredict','lpstep','lpexplore','lpflip','lpreset'].includes(cmd)){
+    if(cmd==='lppredict'){
+      const targetId=args.slice(0,-1).join(':')||args[0];
+      const optIdx=Number(args.at(-1));
+      pickInquiryPredict(p,targetId,optIdx);
+      draw();return;
+    }
+    if(cmd==='lpstep'){
+      const targetId=args.slice(0,-1).join(':')||args[0];
+      const stepIdx=Number(args.at(-1));
+      setInquiryStep(p,targetId,stepIdx);
+      draw();return;
+    }
+    const targetId=id;
+    if(cmd==='lpexplore'){
+      markInquiryExplored(p,targetId);
+      setInquiryStep(p,targetId,2);
+      draw();return;
+    }
+    if(cmd==='lpflip'){
+      const titleName=findKp(targetId)?.title || curriculum(p).find(l=>l.id===targetId)?.title || targetId;
+      const res=flipInquiryConclusion(p,targetId,titleName);
+      if(res.flipped){
+        save();
+        if(res.newlyStamped)message=`太棒啦！已掀开课本结论并盖下「${titleName}」活页验证印章！`;
+      }
+      draw();return;
+    }
+    if(cmd==='lpreset'){
+      resetInquiry(p,targetId);
+      draw();return;
+    }
+  }
+
+  // English Reading Stage actions (Livebook reading-stage skill)
+  if(p && cmd==='reading'){
+    stopReadingPlayback();
+    const targetLesson=getReadingLesson(p,id||readingState.lessonId);
+    readingState={
+      ...readingState,
+      lessonId:targetLesson.id,
+      mood:targetLesson.mood||'storybook',
+      sentenceIdx:0,
+      selectedWord:null,
+      activeEntity:'',
+      replaying:false,
+      anatomyIdx:0,
+      anatomySplit:0,
+      exAnswers:{},
+    };
+    go('reading');return;
+  }
+  if(p && page==='reading'){
+    const lesson=getReadingLesson(p,readingState.lessonId);
+    if(cmd==='rsselect'){
+      stopReadingPlayback();
+      const next=getReadingLesson(p,id);
+      readingState={
+        ...readingState,
+        lessonId:next.id,
+        mood:next.mood||'storybook',
+        sentenceIdx:0,
+        selectedWord:null,
+        activeEntity:'',
+        replaying:false,
+        anatomyIdx:0,
+        anatomySplit:0,
+        exAnswers:{},
+      };
+      draw();return;
+    }
+    if(cmd==='rsplay'){startReadingSentence(readingState.sentenceIdx);return;}
+    if(cmd==='rspause'){stopReadingPlayback();draw();return;}
+    if(cmd==='rssent'){
+      stopReadingPlayback();
+      readingState.sentenceIdx=Math.max(0,Number(id)||0);
+      readingState.selectedWord=null;
+      readingState.activeEntity='';
+      draw();return;
+    }
+    if(cmd==='rssentplay'){startReadingSentence(Number(id)||0);return;}
+    if(cmd==='rsmode'){readingState.playMode=id;draw();return;}
+    if(cmd==='rsspeed'){readingState.speed=readingState.speed==='slow'?'normal':'slow';draw();return;}
+    if(cmd==='rstogglezh'){readingState.showZh=!readingState.showZh;draw();return;}
+    if(cmd==='rsmood'){readingState.mood=id;draw();return;}
+    if(cmd==='rsword'){
+      stopReadingPlayback();
+      const fIdx=Number(args[0])||0;
+      const wStr=args.slice(1).join(':');
+      const found=findWordCard(lesson,fIdx,wStr);
+      if(found){
+        readingState.sentenceIdx=found.flatIdx;
+        readingState.selectedWord=found;
+        readingState.activeEntity=found.word.ent||'';
+      }
+      draw();return;
+    }
+    if(cmd==='rsent'){
+      stopReadingPlayback();
+      const found=findWordForEntity(lesson,id,readingState.sentenceIdx);
+      if(found){
+        readingState.sentenceIdx=found.flatIdx;
+        readingState.selectedWord=found;
+        readingState.activeEntity=id;
+        speakEnglish(found.word.w,readingState.speed==='slow'?0.8:1);
+      }else{
+        readingState.activeEntity=id;
+      }
+      draw();return;
+    }
+    if(cmd==='rsspeakword'){
+      speakEnglish(args.join(':'),readingState.speed==='slow'?0.78:0.96);
+      return;
+    }
+    if(cmd==='rsreplay' && readingState.selectedWord?.word?.replay){
+      readingState.replaying=true;
+      draw();
+      speakEnglish(readingState.selectedWord.word.w,0.86);
+      if(rsReplayTimer)clearTimeout(rsReplayTimer);
+      rsReplayTimer=setTimeout(()=>{
+        readingState.replaying=false;
+        if(page==='reading')draw();
+      },2400);
+      return;
+    }
+    if(cmd==='rsclearword'){
+      readingState.selectedWord=null;
+      readingState.activeEntity='';
+      readingState.replaying=false;
+      draw();return;
+    }
+    if(cmd==='rsanatidx'){
+      readingState.anatomyIdx=Number(id)||0;
+      readingState.anatomySplit=Math.max(readingState.anatomySplit,80);
+      draw();return;
+    }
+    if(cmd==='rsanatchunk'){
+      const aIdx=Number(args[0])||0, pIdx=Number(args[1])||0;
+      const part=lesson.anatomy?.[aIdx]?.parts?.[pIdx];
+      if(part){
+        readingState.activeEntity=part.ent||'';
+        readingState.selectedWord=null;
+        speakEnglish(part.text,readingState.speed==='slow'?0.78:0.95);
+        draw();
+      }
+      return;
+    }
+    if(cmd==='rsex'){
+      const exIdx=Number(args[0])||0;
+      const val=args.slice(1).join(':');
+      readingState.exAnswers={...readingState.exAnswers,[exIdx]:val};
+      draw();return;
+    }
+    if(cmd==='rsaidemo'){
+      const sample=DEMO_ENGLISH_PASSAGES[p.stage==='garden'?'primary':p.stage]||DEMO_ENGLISH_PASSAGES.primary;
+      readingState.aiDraft=sample;
+      const ta=root.querySelector('#rsAiPassage');
+      if(ta){ta.value=sample;ta.focus();}
+      return;
+    }
+  }
+
   if(p && p.stage!=='garden'){
     if(cmd==='schooltab' && schoolTabs.includes(id)){schoolTab=id;go('home');return;}
     if(cmd==='schoolsubject'){subjectFilter=stageSubjects(p).includes(id)?id:'';draw();root.querySelector(`[data-act="schoolsubject:${CSS.escape(id)}"]`)?.focus();return;}
@@ -1911,6 +2160,45 @@ async function submit(form) {
       }
       break;
     }
+    case "rsAiForm": {
+      if (readingState.aiBusy) return;
+      const passage = field("passage");
+      if (!passage) throw Error("请先粘贴一段英文短文再生成小剧场哦。");
+      readingState.aiDraft = passage;
+      const aiReady = aiServer.serverConfigured || hasLocalAiKey(loadAiConfig());
+      if (!aiReady) {
+        throw Error("生成自定义英语小剧场需要连接 Gemini / AI 引擎。你可以先体验上方 3 篇内置互动小剧场，或在「家长空间 → AI 引擎」配置密钥。");
+      }
+      readingState.aiBusy = true;
+      message = "小芽正在按阅读小剧场规范搭建互动舞台、五行词卡与长难句拆解…";
+      draw();
+      try {
+        const res = await generateReadingStageFromText({
+          passage,
+          stage: p.stage === "garden" ? "primary" : p.stage,
+        });
+        p.readingLessons = [res.lesson, ...(p.readingLessons || []).filter((x) => x.id !== res.lesson.id)].slice(0, 8);
+        save();
+        readingState = {
+          ...readingState,
+          lessonId: res.lesson.id,
+          mood: res.lesson.mood || "storybook",
+          sentenceIdx: 0,
+          selectedWord: null,
+          activeEntity: "",
+          replaying: false,
+          anatomyIdx: 0,
+          anatomySplit: 0,
+          exAnswers: {},
+          aiDraft: "",
+        };
+        message = `Gemini AI（${res.model}）已把这段英文变成了互动阅读小剧场！点单词或点画面开始探索吧。`;
+      } finally {
+        readingState.aiBusy = false;
+        draw();
+      }
+      break;
+    }
     case "studioQuickAskForm": {
       if (studioBusy) return;
       const q = field("question");
@@ -2230,12 +2518,34 @@ root.addEventListener('input',e=>{
   if(e.target.id==='studioAskInput'){studioAskDraft=e.target.value;return;}
   if(e.target.id==='studioPhotoQuestion'){studioPhotoQuestion=e.target.value;return;}
   if(e.target.id==='feynmanInput'){feynmanDraft=e.target.value;return;}
+  if(e.target.id==='rsAiPassage'){readingState.aiDraft=e.target.value;return;}
+  if(page==='reading' && e.target.id==='rsAnatomySlider'){
+    readingState.anatomySplit=Number(e.target.value)||0;
+    const stage=root.querySelector('.rs-anat-stage');
+    if(stage){
+      stage.style.setProperty('--split',(readingState.anatomySplit/100).toFixed(2));
+      stage.classList.toggle('is-split',readingState.anatomySplit>=35);
+    }
+    const labelSpan=e.target.nextElementSibling;
+    if(labelSpan)labelSpan.textContent=`完全拆开（${readingState.anatomySplit}%）`;
+    return;
+  }
   if(page==='lesson' && e.target.id==='modelValue'){
     const l=curriculum(p).find(l=>l.id===lessonId),w=schoolState(p).work[lessonId];
     w.n=Number(e.target.value);root.querySelector('#diagram').innerHTML=diagram(l,w.n);root.querySelector('#modelRead').textContent=lessonRead(l,w.n);
-    try{save();}catch(err){showError(err);}return;
+    const wasExplored=Boolean(p?._inquiry?.[lessonId]?.explored);
+    markInquiryExplored(p,lessonId);
+    try{save();}catch(err){showError(err);}
+    if(!wasExplored){draw();}
+    return;
   }
   if(e.target.matches('#unit textarea[name=text]')&&root.querySelector('#unitPreview'))root.querySelector('#unitPreview').textContent=pagePreview(e.target.value,unit()?.ai);
+});
+root.addEventListener('keydown',e=>{
+  if((e.key==='Enter'||e.key===' ') && e.target.matches('g[data-act], [role="button"][data-act]:not(button)')){
+    e.preventDefault();
+    e.target.click();
+  }
 });
 document.addEventListener("visibilitychange", () => {
   if(document.hidden){root.querySelector('.dance-media')?.pause();root.querySelector('#voiceSample')?.pause();}

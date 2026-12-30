@@ -371,12 +371,13 @@ export function mountScene3D(container, sceneRaw, options = {}) {
   container.innerHTML = `
     <div class="v3d-shell">
       <div class="v3d-stage-wrap">
-        <canvas class="v3d-canvas" aria-label="${scene.title}，可拖动旋转的 3D 模型"></canvas>
+        <canvas class="v3d-canvas" aria-label="${scene.title}，可拖动旋转并点击零件观察的 3D 模型"></canvas>
         <div class="v3d-hud-top">
           <span class="v3d-badge">3D 交互模型 · ${scene.title}</span>
-          <span class="v3d-hint">拖动旋转 · 滚轮缩放</span>
+          <span class="v3d-hint" data-v3d-hover>拖动旋转 · 点击零件观察</span>
         </div>
       </div>
+      <div class="v3d-pick-card" data-v3d-pick hidden role="status"></div>
       <div class="v3d-controls">
         <div class="v3d-btn-group">
           <button type="button" class="btn quiet" data-v3d="toggle-play">${reduced ? "播放动效" : "暂停旋转"}</button>
@@ -399,6 +400,8 @@ export function mountScene3D(container, sceneRaw, options = {}) {
   `;
 
   const canvas = container.querySelector(".v3d-canvas");
+  const hoverEl = container.querySelector("[data-v3d-hover]");
+  const pickCardEl = container.querySelector("[data-v3d-pick]");
   const ctx = canvas.getContext("2d");
   const state = {
     yaw: scene.camera.yaw,
@@ -410,9 +413,64 @@ export function mountScene3D(container, sceneRaw, options = {}) {
     explode: 0,
     time: 0,
     dragging: false,
+    downX: 0,
+    downY: 0,
     lastX: 0,
     lastY: 0,
+    hoveredLabel: "",
+    selectedLabel: "",
   };
+  let hitTargets = [];
+  const TYPE_DESC = {
+    sphere: "立体球体组件",
+    box: "立体方块结构",
+    cylinder: "圆柱管道零件",
+    cone: "锥形空间部件",
+    pyramid: "棱锥立体结构",
+    ring: "环形轨道部件",
+    plane: "空间参考平面",
+    arrow: "方向与作用力矢量",
+    line: "辅助几何连线",
+    curve: "动态运动轨迹线",
+  };
+  const ANIM_DESC = {
+    spin: "正在自转演进",
+    orbit: "沿轨道公转运动",
+    bob: "上下轻盈律动",
+    pulse: "周期性呼吸缩放",
+    wave: "随时间波动传播",
+  };
+
+  function updatePickCard() {
+    if (!pickCardEl) return;
+    if (!state.selectedLabel) {
+      pickCardEl.hidden = true;
+      pickCardEl.innerHTML = "";
+      return;
+    }
+    const obj = scene.objects.find((o) => o.label === state.selectedLabel);
+    if (!obj) {
+      pickCardEl.hidden = true;
+      return;
+    }
+    const descParts = [TYPE_DESC[obj.type] || "3D 知识零件"];
+    if (obj.anim && ANIM_DESC[obj.anim]) descParts.push(ANIM_DESC[obj.anim]);
+    pickCardEl.hidden = false;
+    pickCardEl.innerHTML = `<span class="v3d-pick-dot" style="background:${obj.color}"></span><div class="v3d-pick-body"><b>已选中零件：${obj.label}</b><small>${descParts.join(" · ")} — 可拖动视角从不同方向细看，或调节下方「拆开看看」滑块。</small></div><button type="button" class="btn quiet" data-v3d="clear-pick">取消选中</button>`;
+  }
+
+  function findHit(cx, cy) {
+    for (let i = hitTargets.length - 1; i >= 0; i--) {
+      const h = hitTargets[i];
+      if (h.bx != null && cx >= h.bx && cx <= h.bx + h.bw && cy >= h.by && cy <= h.by + h.bh) {
+        return h;
+      }
+      if (Math.hypot(cx - h.x, cy - h.y) <= h.r) {
+        return h;
+      }
+    }
+    return null;
+  }
 
   let width = 600, height = 340, rafId = 0, disposed = false;
 
@@ -680,12 +738,15 @@ export function mountScene3D(container, sceneRaw, options = {}) {
     drawables.sort((a, b) => a.depth - b.depth);
     for (const item of drawables) item.draw();
 
-    if (state.showLabels && labels.length) {
+    const nextHits = [];
+    if (labels.length) {
       labels.sort((a, b) => a.z - b.z);
       ctx.save();
       ctx.font = '600 12px Nunito, "Microsoft YaHei", sans-serif';
       const placedBoxes = [];
       for (const lb of labels) {
+        const isSelected = state.selectedLabel === lb.text;
+        const isHovered = state.hoveredLabel === lb.text;
         const padX = 8;
         const tw = ctx.measureText(lb.text).width;
         const bw = tw + padX * 2;
@@ -702,18 +763,43 @@ export function mountScene3D(container, sceneRaw, options = {}) {
           by = nextDown + bh <= height - 6 ? nextDown : Math.max(38, nextUp);
         }
         placedBoxes.push({ x: bx, y: by, w: bw, h: bh });
-        ctx.fillStyle = "rgba(255,253,245,0.94)";
-        ctx.strokeStyle = lb.color;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 11);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#29403a";
-        ctx.fillText(lb.text, bx + padX, by + 15);
+        nextHits.push({
+          label: lb.text,
+          x: lb.x,
+          y: lb.y + 12,
+          r: 28,
+          bx: state.showLabels ? bx : null,
+          by: state.showLabels ? by : null,
+          bw,
+          bh,
+        });
+
+        if (isSelected || isHovered) {
+          ctx.save();
+          ctx.strokeStyle = isSelected ? "#d85a40" : lb.color;
+          ctx.lineWidth = isSelected ? 2.4 : 1.8;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.arc(lb.x, lb.y + 14, isSelected ? 26 : 22, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (state.showLabels) {
+          ctx.fillStyle = isSelected ? "#fff0d1" : isHovered ? "#eef8e8" : "rgba(255,253,245,0.94)";
+          ctx.strokeStyle = isSelected ? "#c85b3f" : lb.color;
+          ctx.lineWidth = isSelected ? 2.1 : 1.4;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 11);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#29403a";
+          ctx.fillText(lb.text, bx + padX, by + 15);
+        }
       }
       ctx.restore();
     }
+    hitTargets = nextHits;
   }
 
   let lastTs = performance.now();
@@ -738,21 +824,55 @@ export function mountScene3D(container, sceneRaw, options = {}) {
 
   const onDown = (e) => {
     state.dragging = true;
+    state.downX = e.clientX;
+    state.downY = e.clientY;
     state.lastX = e.clientX;
     state.lastY = e.clientY;
     canvas.setPointerCapture?.(e.pointerId);
   };
   const onMove = (e) => {
-    if (!state.dragging) return;
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    if (!state.dragging) {
+      const hit = findHit(cx, cy);
+      const nextHover = hit?.label || "";
+      if (nextHover !== state.hoveredLabel) {
+        state.hoveredLabel = nextHover;
+        canvas.style.cursor = nextHover ? "pointer" : "grab";
+        if (hoverEl) {
+          hoverEl.textContent = nextHover ? `点一下：观察「${nextHover}」` : "拖动旋转 · 点击零件观察";
+        }
+        drawFrame();
+      }
+      return;
+    }
     const dx = e.clientX - state.lastX;
     const dy = e.clientY - state.lastY;
     state.lastX = e.clientX;
     state.lastY = e.clientY;
     state.yaw += dx * 0.011;
     state.pitch = clamp(state.pitch + dy * 0.011, -1.25, 1.25);
+    if (Math.hypot(e.clientX - state.downX, e.clientY - state.downY) > 10) {
+      options.onInteract?.("rotate");
+    }
     drawFrame();
   };
-  const onUp = () => { state.dragging = false; };
+  const onUp = (e) => {
+    if (!state.dragging) return;
+    const moved = Math.hypot(e.clientX - state.downX, e.clientY - state.downY);
+    state.dragging = false;
+    if (moved < 6) {
+      const rect = canvas.getBoundingClientRect();
+      const hit = findHit(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit) {
+        state.selectedLabel = state.selectedLabel === hit.label ? "" : hit.label;
+        updatePickCard();
+        options.onInteract?.(hit.label);
+        drawFrame();
+      }
+    }
+  };
   const onWheel = (e) => {
     e.preventDefault();
     state.zoom = clamp(state.zoom + (e.deltaY < 0 ? 0.08 : -0.08), 0.55, 1.85);
@@ -788,6 +908,9 @@ export function mountScene3D(container, sceneRaw, options = {}) {
       state.zoom = clamp(state.zoom + 0.15, 0.55, 1.85);
     } else if (act === "zoom-out") {
       state.zoom = clamp(state.zoom - 0.15, 0.55, 1.85);
+    } else if (act === "clear-pick") {
+      state.selectedLabel = "";
+      updatePickCard();
     }
     drawFrame();
   };
@@ -797,6 +920,7 @@ export function mountScene3D(container, sceneRaw, options = {}) {
   const onExplode = () => {
     state.explode = Number(explodeInput.value) / 100;
     if (explodeOut) explodeOut.textContent = `${explodeInput.value}%`;
+    options.onInteract?.("explode");
     drawFrame();
   };
 
